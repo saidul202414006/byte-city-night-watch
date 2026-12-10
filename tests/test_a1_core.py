@@ -11,65 +11,10 @@ from typing import Any
 import httpx
 import pytest
 
-from night_watch import features
 from night_watch.main import app, coordinator
 
 
 NIGHT_0_PATH = Path(__file__).parent / "fixtures" / "Night_Watch_Night_0.json"
-
-
-def _night0_stub_compute_facts(
-    *,
-    current_event: dict[str, Any],
-    history: list[Any],
-    required_facts: set[str],
-    account_balance: int | None,
-    confirmed_fraud_payees: set[str],
-    last_beneficiary_add_ts: dict[tuple[str, str], datetime],
-) -> dict[str, Any]:
-    """Minimal test-only stub for A1 unit tests before A3 merges features.py."""
-    out: dict[str, Any] = {}
-    cur_ts = datetime.fromisoformat(current_event["ts"])
-    cust_id = current_event.get("customer", {}).get("id")
-    acc_id = current_event.get("account_id")
-
-    if "account.balance" in required_facts:
-        out["account.balance"] = account_balance
-    if "counterparty.is_new" in required_facts:
-        if current_event["type"] == "TRANSFER":
-            out["counterparty.is_new"] = current_event["counterparty"]["first_seen"] is None
-        else:
-            out["counterparty.is_new"] = None
-    if "counterparty.confirmed_fraud" in required_facts:
-        if current_event["type"] == "TRANSFER":
-            out["counterparty.confirmed_fraud"] = (
-                current_event["counterparty"]["account_id"] in confirmed_fraud_payees
-            )
-        else:
-            out["counterparty.confirmed_fraud"] = None
-    if "f.mins_since_sim_swap" in required_facts:
-        swaps = [e.ts for e in history if e.type == "SIM_SWAP" and e.payload.get("customer", {}).get("id") == cust_id]
-        out["f.mins_since_sim_swap"] = int((cur_ts - swaps[-1]).total_seconds()) // 60 if swaps else None
-    if "f.out_count_10m" in required_facts:
-        lo = cur_ts - timedelta(minutes=10)
-        out["f.out_count_10m"] = sum(
-            1
-            for e in history
-            if e.type in ("TRANSFER", "MFS_CASHOUT", "CARD_TXN", "BILL_PAY")
-            and e.payload.get("account_id") == acc_id
-            and lo <= e.ts <= cur_ts
-        )
-    if "f.failed_logins_45m" in required_facts:
-        lo = cur_ts - timedelta(minutes=45)
-        out["f.failed_logins_45m"] = sum(
-            1
-            for e in history
-            if e.type == "LOGIN"
-            and e.payload.get("customer", {}).get("id") == cust_id
-            and e.payload.get("success") is False
-            and lo <= e.ts <= cur_ts
-        )
-    return out
 
 
 @pytest.fixture
@@ -78,9 +23,8 @@ def anyio_backend() -> str:
 
 
 @pytest.fixture(autouse=True)
-def _reset_state(monkeypatch: pytest.MonkeyPatch) -> None:
+def _reset_state() -> None:
     coordinator._sessions.clear()
-    monkeypatch.setattr(features, "compute_facts", _night0_stub_compute_facts)
 
 
 @pytest.mark.anyio
