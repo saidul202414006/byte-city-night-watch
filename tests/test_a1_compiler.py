@@ -1,4 +1,4 @@
-"""Unit tests for the deterministic spoken-English rule compiler and strict AST evaluator."""
+﻿"""Unit tests for the deterministic spoken-English rule compiler and strict AST evaluator."""
 
 from __future__ import annotations
 
@@ -259,6 +259,101 @@ def test_a2_reported_spoken_rule_regressions() -> None:
         "If the number of different customers who logged in or transferred on the same device in the 60 minutes before this one is at least 1, then hold it for the analysts as mule activity, and keep checking the rest.",
     )
     assert r3.when == {"fact": "f.dev_people_60m", "op": "gte", "value": 1}
+
+
+def test_round2_deep_audit_traps() -> None:
+    # 1. "it is not the case that A, and B" -> all([not(A), B]) (not wrapping B!)
+    r_not_and = compile_rule_text(
+        "R-NOT-AND",
+        10,
+        True,
+        "If it is not the case that the payee is new, and the amount is 50000 Taka or more, then decline it as an account takeover, and don't check any further rules.",
+    )
+    assert r_not_and.when == {
+        "all": [
+            {"not": {"fact": "counterparty.is_new", "op": "eq", "value": True}},
+            {"fact": "event.amount", "op": "gte", "value": 50000},
+        ]
+    }
+
+    # 2. "it is not the case that all of these: A, B" -> not(all([A, B]))
+    r_not_colon = compile_rule_text(
+        "R-NOT-COLON",
+        10,
+        True,
+        "If it is not the case that all of these: the payee is new, and the amount is 50000 Taka or more, then approve it with no fraud reason, and keep checking the rest.",
+    )
+    assert r_not_colon.when == {
+        "not": {
+            "all": [
+                {"fact": "counterparty.is_new", "op": "eq", "value": True},
+                {"fact": "event.amount", "op": "gte", "value": 50000},
+            ]
+        }
+    }
+
+    # 3. Internal threshold inside f.small_card_10m & f.dev_big_60m must not hijack outer eq/lt!
+    r_small_eq = compile_rule_text(
+        "R-SMALL-EQ",
+        10,
+        True,
+        "If the number of earlier card payments of the same card whose amount is 100 Taka or less in the 10 minutes before this event equals 0, then approve it with no fraud reason, and don't check any further rules.",
+    )
+    assert r_small_eq.when == {"fact": "f.small_card_10m", "op": "eq", "value": 0}
+
+    r_big_lt = compile_rule_text(
+        "R-BIG-LT",
+        10,
+        True,
+        "If the number of earlier transfers or MFS cash-outs of the same device whose amount is at least 10000 in the 60 minutes before this event is less than 2, then approve it with no fraud reason, and keep checking the rest.",
+    )
+    assert r_big_lt.when == {"fact": "f.dev_big_60m", "op": "lt", "value": 2}
+
+    # 4. Published enum plain words without explicit field names ("elderly customer", "aged 18-25", "point of sale", "it's an MFS cash-out")
+    r_enums = compile_rule_text(
+        "R-ENUMS",
+        10,
+        True,
+        "Whenever all of these: the customer's segment is one of these: elderly, student, the customer is aged 18-25, it's an MFS cash-out, and the memo contains any of \"Cash\", \"OTP\", ignoring case, hold it for the analysts as a social-engineering scam, and keep checking the rest.",
+    )
+    assert r_enums.when == {
+        "all": [
+            {"fact": "event.customer.segment", "op": "in", "value": ["ELDERLY", "STUDENT"]},
+            {"fact": "event.customer.age_band", "op": "eq", "value": "18-25"},
+            {"fact": "event.type", "op": "eq", "value": "MFS_CASHOUT"},
+            {"fact": "event.memo", "op": "contains_any", "value": ["Cash", "OTP"]},
+        ]
+    }
+
+    # 5. Event fields without "id": own account, card used, merchant, ref_seq
+    r_fields = compile_rule_text(
+        "R-FIELDS",
+        10,
+        True,
+        'If all of these: the customer\'s own account at the bank equals "A-1", the card used equals "CARD-9", the merchant equals "M-7", and the reference seq equals 4, then hold it for the analysts as card-testing, and keep checking the rest.',
+    )
+    assert r_fields.when == {
+        "all": [
+            {"fact": "event.account_id", "op": "eq", "value": "A-1"},
+            {"fact": "event.card_id", "op": "eq", "value": "CARD-9"},
+            {"fact": "event.merchant.id", "op": "eq", "value": "M-7"},
+            {"fact": "event.ref_seq", "op": "eq", "value": 4},
+        ]
+    }
+
+    # 6. Disabled rule skipped completely without failing compilation
+    rs_disabled = compile_ruleset(
+        {
+            "version": "R-DIS",
+            "default": {"decision": "APPROVE", "reason": "NONE"},
+            "rules": [
+                {"id": "R-SKIP", "priority": 1, "enabled": False, "text": "unparsed disabled draft note"},
+            ],
+        }
+    )
+    assert len(rs_disabled.rules) == 1 and rs_disabled.rules[0].enabled is False
+
+
 
 
 

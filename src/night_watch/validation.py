@@ -125,7 +125,7 @@ def _validate_customer(cust: Any) -> None:
     _require_int(c["account_age_days"], min_value=0)
     _require_int(c["last_active_days"], min_value=0)
     _require_int(c["avg_monthly_out"], min_value=0)
-    _require_str(c["home_geo"], non_empty=True)
+    _require_str(c["home_geo"])
 
 
 def _validate_ruleset_shape(rules_obj: Any) -> None:
@@ -226,15 +226,15 @@ def parse_and_validate_raw(raw_body: bytes) -> tuple[dict[str, Any], datetime]:
     elif ev_type == "LOGIN":
         _require_fields(payload, ("customer", "device_id", "geo", "success"))
         _validate_customer(payload["customer"])
-        _require_str(payload["device_id"], non_empty=True)
-        _require_str(payload["geo"], non_empty=True)
+        _require_str(payload["device_id"])
+        _require_str(payload["geo"])
         _require_bool(payload["success"])
 
     elif ev_type == "DEVICE_CHANGE":
         _require_fields(payload, ("customer", "old_device_id", "new_device_id"))
         _validate_customer(payload["customer"])
-        _require_str(payload["old_device_id"], non_empty=True)
-        _require_str(payload["new_device_id"], non_empty=True)
+        _require_str(payload["old_device_id"])
+        _require_str(payload["new_device_id"])
 
     elif ev_type == "SIM_SWAP":
         _require_fields(payload, ("customer",))
@@ -243,8 +243,8 @@ def parse_and_validate_raw(raw_body: bytes) -> tuple[dict[str, Any], datetime]:
     elif ev_type == "PASSWORD_RESET":
         _require_fields(payload, ("customer", "device_id", "method"))
         _validate_customer(payload["customer"])
-        _require_str(payload["device_id"], non_empty=True)
-        _require_str(payload["method"], non_empty=True)
+        _require_str(payload["device_id"])
+        _require_str(payload["method"])
 
     elif ev_type == "BENEFICIARY_ADD":
         _require_fields(payload, ("customer", "beneficiary"))
@@ -252,22 +252,22 @@ def parse_and_validate_raw(raw_body: bytes) -> tuple[dict[str, Any], datetime]:
         ben = _require_dict(payload["beneficiary"])
         _require_fields(ben, ("account_id", "bank", "name"))
         _require_str(ben["account_id"], non_empty=True)
-        _require_str(ben["bank"], non_empty=True)
-        _require_str(ben["name"], non_empty=True)
+        _require_str(ben["bank"])
+        _require_str(ben["name"])
 
     elif ev_type == "SALARY_CREDIT":
         _require_fields(payload, ("customer", "account_id", "amount", "source"))
         _validate_customer(payload["customer"])
         _require_str(payload["account_id"], non_empty=True)
         _require_int(payload["amount"], min_value=1)
-        _require_str(payload["source"], non_empty=True)
+        _require_str(payload["source"])
 
     elif ev_type == "REMITTANCE_IN":
         _require_fields(payload, ("customer", "account_id", "amount", "source_country"))
         _validate_customer(payload["customer"])
         _require_str(payload["account_id"], non_empty=True)
         _require_int(payload["amount"], min_value=1)
-        _require_str(payload["source_country"], non_empty=True)
+        _require_str(payload["source_country"])
 
     elif ev_type == "TRANSFER":
         _require_fields(
@@ -279,15 +279,15 @@ def parse_and_validate_raw(raw_body: bytes) -> tuple[dict[str, Any], datetime]:
         _require_int(payload["amount"], min_value=1)
         if _require_str(payload["rail"]) not in VALID_RAILS:
             raise ApiError(400, "INVALID_FIELD")
-        _require_str(payload["device_id"], non_empty=True)
-        _require_str(payload["geo"], non_empty=True)
+        _require_str(payload["device_id"])
+        _require_str(payload["geo"])
         cp = _require_dict(payload["counterparty"])
         if "first_seen" not in cp:
             raise ApiError(400, "MISSING_FIELD")
         _require_fields(cp, ("account_id", "bank", "name"))
         _require_str(cp["account_id"], non_empty=True)
-        _require_str(cp["bank"], non_empty=True)
-        _require_str(cp["name"], non_empty=True)
+        _require_str(cp["bank"])
+        _require_str(cp["name"])
         if cp["first_seen"] is not None:
             parse_iso_date(cp["first_seen"])
         if "memo" in payload and payload["memo"] is not None:
@@ -298,8 +298,8 @@ def parse_and_validate_raw(raw_body: bytes) -> tuple[dict[str, Any], datetime]:
         _validate_customer(payload["customer"])
         _require_str(payload["account_id"], non_empty=True)
         _require_int(payload["amount"], min_value=1)
-        _require_str(payload["agent_id"], non_empty=True)
-        _require_str(payload["geo"], non_empty=True)
+        _require_str(payload["agent_id"])
+        _require_str(payload["geo"])
         if "memo" in payload and payload["memo"] is not None:
             _require_str(payload["memo"])
 
@@ -311,12 +311,12 @@ def parse_and_validate_raw(raw_body: bytes) -> tuple[dict[str, Any], datetime]:
         _validate_customer(payload["customer"])
         _require_str(payload["account_id"], non_empty=True)
         _require_int(payload["amount"], min_value=1)
-        _require_str(payload["card_id"], non_empty=True)
+        _require_str(payload["card_id"])
         merch = _require_dict(payload["merchant"])
         _require_fields(merch, ("id", "category", "country"))
-        _require_str(merch["id"], non_empty=True)
-        _require_str(merch["category"], non_empty=True)
-        _require_str(merch["country"], non_empty=True)
+        _require_str(merch["id"])
+        _require_str(merch["category"])
+        _require_str(merch["country"])
         if _require_str(payload["entry_mode"]) not in VALID_ENTRY_MODES:
             raise ApiError(400, "INVALID_FIELD")
 
@@ -325,7 +325,7 @@ def parse_and_validate_raw(raw_body: bytes) -> tuple[dict[str, Any], datetime]:
         _validate_customer(payload["customer"])
         _require_str(payload["account_id"], non_empty=True)
         _require_int(payload["amount"], min_value=1)
-        _require_str(payload["biller_category"], non_empty=True)
+        _require_str(payload["biller_category"])
 
     return payload, ts_dt
 
