@@ -133,7 +133,7 @@ def _extract_outcome_and_condition(masked_text: str) -> tuple[str, RuleOutcome, 
     if re.match(r"^(?:if|when)\b", s, re.IGNORECASE):
         # Find where outcome begins: look for ", then <decision>" or ", <decision>" or ". <decision>"
         split_m = re.search(
-            r"(?:,\s*then\s+|,\s+|\.\s+)(?=(?:approve|hold|decline)\b)",
+            r"(?:,\s*then\s+|,\s+|\.\s+|\s+then\s+)(?=(?:approve|hold|decline)\b)",
             s,
             re.IGNORECASE,
         )
@@ -159,7 +159,7 @@ def _extract_outcome_and_condition(masked_text: str) -> tuple[str, RuleOutcome, 
             flags=re.IGNORECASE,
         ).strip()
         # Find first " when " or " if " after the decision
-        sep_m = re.search(r"\b(?:when|if)\b\s+", s_clean[dm.end() :], re.IGNORECASE)
+        sep_m = re.search(r"\b(?:when|whenever|if)\b\s+", s_clean[dm.end() :], re.IGNORECASE)
         if not sep_m:
             raise CompilationError("Cannot locate condition start in outcome-first rule")
         cond_raw = s_clean[dm.end() + sep_m.end() :].strip()
@@ -197,11 +197,10 @@ def _split_top_level_clauses(text: str, sep_word: str) -> list[str]:
         flags=re.IGNORECASE,
     )
     protected = re.sub(r"\bis\s+missing\s+or\s+null\b", _mask, protected, flags=re.IGNORECASE)
-    # Protect event-pair wording in feature definitions
-    protected = re.sub(r"\btransfers\s+or\s+MFS\s+cash-?outs\b", _mask, protected, flags=re.IGNORECASE)
-    protected = re.sub(r"\ba\s+transfer\s+or\s+MFS\s+cash-?out\b", _mask, protected, flags=re.IGNORECASE)
-    protected = re.sub(r"\btransfers\s+or\s+logins\b", _mask, protected, flags=re.IGNORECASE)
-    protected = re.sub(r"\blogins\s+or\s+transfers\b", _mask, protected, flags=re.IGNORECASE)
+    # Protect event-pair wording in feature definitions (singular/plural, with/without 'a')
+    protected = re.sub(r"\b(?:a\s+)?transfers?\s+or\s+MFS\s+cash-?outs?\b", _mask, protected, flags=re.IGNORECASE)
+    protected = re.sub(r"\b(?:a\s+)?transfers?\s+or\s+logins?\b", _mask, protected, flags=re.IGNORECASE)
+    protected = re.sub(r"\b(?:a\s+)?logins?\s+or\s+transfers?\b", _mask, protected, flags=re.IGNORECASE)
     # Protect "missing or null" / "absent or null"
     protected = re.sub(r"\b(?:missing|absent)\s+or\s+null\b", _mask, protected, flags=re.IGNORECASE)
     # Protect list predicates: items are either quoted (__LIT_k__) or uppercase enum/code tokens / ints
@@ -557,8 +556,13 @@ _WINDOW_PATTERNS: list[tuple[re.Pattern[str], str, set[int]]] = [
 def _resolve_fact_from_clause(clause: str, parens: list[str]) -> str:
     """Map the natural-language subject phrase to a Keyword Table entry or '__undefined__'."""
     # Strip parentheticals (like "(transfers, MFS cash-outs, card payments or bill payments)")
-    # so their example words do not trigger single-type feature branches!
+    # so their example words do not trigger single-type feature branches,
+    # while keeping full_low for inclusivity hints like "(the current event also counts)".
     low = re.sub(r"__PAREN_\d+__", "", clause).lower()
+    full_str = clause
+    for idx, p in enumerate(parens):
+        full_str = full_str.replace(f"__PAREN_{idx}__", p)
+    full_low = full_str.lower()
 
     # Built-in time-since facts
     if ("sim" in low and "swap" in low) and ("minutes" in low or "ago" in low):
@@ -581,7 +585,12 @@ def _resolve_fact_from_clause(clause: str, parens: list[str]) -> str:
         m = re.search(r"\b(\d+)\s+minutes\b", low)
         w = int(m.group(1)) if m else None
         if "sum" in low or "total" in low:
-            if w == 30 and ("including" in low or "also counts" in low or "current event" in low):
+            is_inc = (
+                "including" in full_low
+                or "also counts" in full_low
+                or ("current event" in full_low and "does not" not in full_low and "not count" not in full_low)
+            )
+            if w == 30 and is_inc:
                 return "f.out_sum_30m_inc"
             if w in (15, 30, 60, 90):
                 return f"f.out_sum_{w}m"
@@ -660,7 +669,7 @@ def _resolve_fact_from_clause(clause: str, parens: list[str]) -> str:
         if w == 30:
             return "f.cp_senders_30m"
         if w == 60:
-            is_inc = ("current event" in low and "does not" not in low) or "including this" in low or "also counts" in low
+            is_inc = ("current event" in full_low and "does not" not in full_low and "not count" not in full_low) or "including this" in full_low or "also counts" in full_low
             if is_inc:
                 return "f.senders_to_cp_60m"
             return "f.payers_60m"
@@ -704,18 +713,28 @@ def _resolve_fact_from_clause(clause: str, parens: list[str]) -> str:
     if "dhaka" in low and "hour" in low:
         return "txn.hour"
     if "home_geo" in low or ("home" in low and ("city" in low or "district" in low or "geo" in low or "usual" in low)):
-        if "__lit_" in low or "is one of" in low or "is none of" in low or "contains any" in low or "is not equal" in low or "is missing" in low:
+        if (
+            "__lit_" in low
+            or "is one of" in low
+            or "is none of" in low
+            or "contains any" in low
+            or "is not equal" in low
+            or "is equal" in low
+            or "equals" in low
+            or "something other" in low
+            or "is missing" in low
+        ):
             if "whether" in low or "same as" in low or "matches" in low or "made from" in low:
                 return "txn.geo_is_home"
             return "event.customer.home_geo"
         return "txn.geo_is_home"
-    if "percentage" in low or "pct" in low or "monthly" in low and "average" in low and "amount" in low:
+    if "percentage" in low or "percent of" in low or "pct" in low or ("monthly" in low and "average" in low and "percentage" in low):
         return "txn.amount_pct_of_monthly_avg"
     if "never paid before" in low or "whether the payee is new" in low or "payee is new" in low:
         return "counterparty.is_new"
     if "confirmed" in low and "fraudster" in low:
         return "counterparty.confirmed_fraud"
-    if ("days ago" in low or "how many days" in low) and "first paid" in low:
+    if ("days ago" in low or "how many days" in low or "days since" in low) and "first paid" in low:
         return "counterparty.first_seen_days"
 
     # Event fields (event.<path>)

@@ -161,3 +161,71 @@ def test_age_band_and_distinct_device_customer_features() -> None:
     assert r_dev.then.freeze is True
     assert r_dev.stop is True
 
+
+def test_all_47_keyword_facts_compile() -> None:
+    """Smoke check that natural English phrasing for every built-in fact and f.* feature compiles."""
+    phrases = [
+        ("account.balance", "the account's available balance before this event is at least 100 Taka"),
+        ("txn.hour", "the Dhaka hour of this transaction is 2 or more"),
+        ("txn.geo_is_home", "the transaction was made from the customer's home city"),
+        ("txn.amount_pct_of_monthly_avg", "the amount as a percentage of average monthly outgoing is more than 200"),
+        ("counterparty.is_new", "it's a transfer to a payee they have never paid before"),
+        ("counterparty.first_seen_days", "how many days ago the customer first paid this payee is less than 3"),
+        ("counterparty.confirmed_fraud", "analysts have confirmed this payee as a fraudster"),
+        ("counterparty.mins_since_beneficiary_add", "minutes since this customer last added this payee as a beneficiary is 30 or less"),
+        ("f.agents_90m", "the number of different MFS agents of the same account in the 90 minutes before this event is 3 or more"),
+        ("f.bills_20m", "the number of earlier bill payments of the same account in the 20 minutes before this event is 2 or more"),
+        ("f.card_30m", "the number of earlier card payments of the same card in the 30 minutes before this event is 4 or more"),
+        ("f.card_cnt_5m", "the number of earlier card payments of the same card in the 5 minutes before this event is 3 or more"),
+        ("f.card_count_10m", "the number of earlier card payments of the same card in the 10 minutes before this event is 3 or more"),
+        ("f.card_max_120m", "the largest amount among earlier card payments of the same card in the 120 minutes before this event is 5000 or more"),
+        ("f.card_max_30m", "the largest amount among earlier card payments of the same card in the 30 minutes before this event is 5000 or more"),
+        ("f.card_txn_15m", "the number of earlier card payments of the same card in the 15 minutes before this event is 3 or more"),
+        ("f.cash_count_60m", "the number of earlier MFS cash-outs of the same customer in the 60 minutes before this event is 3 or more"),
+        ("f.cash_max_45m", "the largest amount among earlier MFS cash-outs of the same account in the 45 minutes before this event is 10000 or more"),
+        ("f.cashouts_10m", "the number of earlier MFS cash-outs of the same account in the 10 minutes before this event is 2 or more"),
+        ("f.cp_senders_30m", "the number of different senders to the same payee in the 30 minutes before this event is 3 or more"),
+        ("f.cust_amt_60m", "the sum of amounts over earlier transfers or logins of the same customer in the 60 minutes before this event is 50000 or more"),
+        ("f.dev_big_60m", "the number of earlier transfers or MFS cash-outs of the same device whose amount is at least 10000 in the 60 minutes before this event is 2 or more"),
+        ("f.dev_fail_30m", "the number of earlier failed logins of the same device in the 30 minutes before this event is 3 or more"),
+        ("f.dev_people_60m", "the number of different customers on the same device in the 60 minutes before this event is 2 or more"),
+        ("f.devices_60m", "the number of different devices of the same customer in the 60 minutes before this event is 3 or more"),
+        ("f.failed_25m", "the number of earlier failed logins of the same customer in the 25 minutes before this event is 2 or more"),
+        ("f.failed_logins_20m", "the customer failed to log in 2 or more times in the 20 minutes before this event"),
+        ("f.failed_logins_30m", "the customer failed to log in 2 or more times in the 30 minutes before this event"),
+        ("f.failed_logins_45m", "the customer failed to log in 2 or more times in the 45 minutes before this event"),
+        ("f.failed_logins_60m", "the customer failed to log in 2 or more times in the 60 minutes before this event"),
+        ("f.last_memo", 'the memo of the latest earlier transfer of the same account contains any of these, ignoring case: "test"'),
+        ("f.last_out_memo", 'the memo of the latest earlier transfer or MFS cash-out of the same account contains any of these, ignoring case: "test"'),
+        ("f.last_reset_method", 'the reset method of the latest earlier password reset of the same customer equals "CALL_CENTER"'),
+        ("f.mins_since_device_change", "minutes since the latest earlier device change of the same customer is 60 or less"),
+        ("f.mins_since_fail", "minutes since the latest earlier failed login of the same customer is 15 or less"),
+        ("f.mins_since_login", "minutes since the latest earlier successful login of the same customer is 5 or less"),
+        ("f.mins_since_out", "minutes since the latest earlier outgoing payment of the same account is 10 or less"),
+        ("f.mins_since_reset", "minutes since the latest earlier password reset of the same customer is 30 or less"),
+        ("f.mins_since_sim_swap", "the customer's SIM was swapped 60 minutes ago or less"),
+        ("f.new_device", 'the new device from the latest earlier device change of the same customer equals "D-1"'),
+        ("f.out_cnt_60m", "the number of earlier outgoing payments (transfers, MFS cash-outs, card payments or bill payments) from the same account in the 60 minutes before this event is 5 or more"),
+        ("f.out_count_10m", "the number of earlier outgoing payments (transfers, MFS cash-outs, card payments or bill payments) from the same account in the 10 minutes before this event is 2 or more"),
+        ("f.out_count_15m", "the number of earlier outgoing payments (transfers, MFS cash-outs, card payments or bill payments) from the same account in the 15 minutes before this event is 2 or more"),
+        ("f.out_count_20m", "the number of earlier outgoing payments (transfers, MFS cash-outs, card payments or bill payments) from the same account in the 20 minutes before this event is 2 or more"),
+        ("f.out_count_25m", "the number of earlier outgoing payments (transfers, MFS cash-outs, card payments or bill payments) from the same account in the 25 minutes before this event is 2 or more"),
+        ("f.out_count_30m", "the number of earlier outgoing payments (transfers, MFS cash-outs, card payments or bill payments) from the same account in the 30 minutes before this event is 2 or more"),
+        ("f.out_new_sum_90m", "the sum of amounts of earlier transfers to payees never paid before in the 90 minutes before this event is 50000 or more"),
+        ("f.out_sum_30m_inc", "the sum of outgoing payments from the same account in the 30 minutes before this event (the current event also counts) is 50000 or more"),
+        ("f.out_sum_15m", "the sum of outgoing payments from the same account in the 15 minutes before this event is 50000 or more"),
+        ("f.out_sum_30m", "the sum of outgoing payments from the same account in the 30 minutes before this event is 50000 or more"),
+        ("f.out_sum_60m", "the sum of outgoing payments from the same account in the 60 minutes before this event is 50000 or more"),
+        ("f.out_sum_90m", "the sum of outgoing payments from the same account in the 90 minutes before this event is 50000 or more"),
+        ("f.payers_60m", "the number of different payers to the same payee in the 60 minutes before this event is 3 or more"),
+        ("f.senders_15m", "the number of different senders to the same payee in the 15 minutes before this event is 3 or more"),
+        ("f.senders_to_cp_60m", "the number of different senders to the same payee in the 60 minutes before this event (the current event also counts) is 3 or more"),
+        ("f.small_card_10m", "the number of earlier card payments of the same card whose amount is at most 100 in the 10 minutes before this event is 3 or more"),
+        ("f.tr_max_60m", "the largest amount among earlier transfers of the same account in the 60 minutes before this event is 20000 or more"),
+    ]
+    for idx, (expected_fact, cond_phrase) in enumerate(phrases):
+        text = f"If {cond_phrase}, then hold it for the analysts as account takeover, and keep checking the rest."
+        rule = compile_rule_text(f"R-{idx}", idx, True, text)
+        assert rule.when["fact"] == expected_fact, f"Failed for {expected_fact}: got {rule.when}"
+
+
