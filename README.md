@@ -1,50 +1,71 @@
-# BYTE CITY — Night Watch Real-Time Rule Engine
+# BYTE CITY — Night Watch Real-Time Fraud Rule Engine
 
 Online Preliminary (Mission 01) submission for **BYTE CITY AI Hackathon — RUET CSE Fest 2K27**.
 
 ## Overview
 
-`Night Watch` is a deterministic, synchronous HTTP fraud rule engine exposing:
-- `GET /health` -> `{"status":"ok"}` (HTTP 200)
-- `POST /decide` -> Per-session ordered event processing, spoken-English rule compilation (`Rule Language §1.7` & `§2`), rolling-window feature computation, bank ledger/hold/freeze mechanics, and exact JSON decision responses.
+`Night Watch` is a deterministic, synchronous HTTP fraud rule engine for Byte City Bank exposing two endpoints:
+- `GET /health` → `{"status":"ok"}` (HTTP `200`, readiness probe supporting `<90s` cold start)
+- `POST /decide` → Strict request validation (`400`), per-session sequence ordering (`gap_timeout_ms` = 1500 ms out-of-order buffer, `409 STALE_SEQ`, `409 PAYLOAD_MISMATCH`, idempotent replay), deterministic spoken-English rule compilation (`Rule Language §1.7` & `§2` Keyword Table, `422 COMPILATION_FAILED`), 8 built-in facts + 49 rolling-window features, 7-step bank ledger/hold/freeze mechanics, and synchronous JSON decision responses (`<5 ms` median execution).
 
 ## Tech Stack
 
-- **Language / Runtime:** Python 3.11+ (built and tested on Python 3.14.2)
-- **Web Framework:** FastAPI + Uvicorn (single async process with per-session `seq` ordering and lock isolation)
-- **Serialization:** `orjson` + standard library (`datetime`, `zoneinfo`, `unicodedata`)
-- **Testing:** `pytest` + `httpx`
-- **Database:** None required (sessions are isolated and ephemeral; in-memory state keeps `/decide` latency <5 ms under 30-request bursts).
+- **Language / Runtime:** Python 3.11+ (verified on Python 3.12.10 & Python 3.14.2)
+- **Web Framework:** FastAPI + Uvicorn (**single async worker `--workers 1`** with per-session `asyncio` locks and reorder buffers)
+- **JSON & Unicode:** `orjson` + Python stdlib (`datetime`, `unicodedata` NFC normalization)
+- **Test Suite:** `pytest` + `httpx` (160 unit, integration, and 9-dimension black-box acceptance tests)
+- **Database:** None required (nights/sessions are isolated and ephemeral; in-memory per-session state avoids external network latency under 30-request rush-hour bursts).
 
 ## Local Setup & Run
 
 ```bash
 python -m venv .venv
 # Windows PowerShell: .venv\Scripts\Activate.ps1
-# Linux/macOS: source .venv/bin/activate
+# Linux/macOS:        source .venv/bin/activate
 pip install -e ".[dev]"
 
-uvicorn night_watch.main:app --host 0.0.0.0 --port 8000
+# IMPORTANT: Always run with --workers 1 so in-memory session state stays in one process
+uvicorn night_watch.main:app --host 0.0.0.0 --port 8000 --workers 1
 ```
 
-## Running Tests
+### Container Build & Run
 
 ```bash
-pytest -v
+docker build -f deploy/Dockerfile -t night-watch .
+docker run --rm -p 8000:8000 -e PORT=8000 night-watch
 ```
 
-## Canonical Docs
+## Running Tests & Smoke Checks
 
-- [Canonical Contract](docs/contract.md)
-- [Architecture](docs/architecture.md)
-- [Decisions & Risks](docs/decisions.md)
-- [Original Problem Materials](docs/problem/)
+```bash
+# Full unit + 9-dimension black-box suite (in-process ASGI, 160 tests)
+pytest -v
 
-## AI Coding Tools & Credits Disclosure
+# Black-box acceptance suite against a live local or deployed HTTP/HTTPS URL (84 tests)
+NIGHT_WATCH_BASE_URL=http://127.0.0.1:8000 pytest tests/blackbox -v
 
-- **AI Coding Assistants Used:**
-  - Agent 1: Google Antigravity (`saidul202414006`) — architecture, contract, core rule compiler & integration
-  - Agent 2: OpenAI Codex (`nkswapnil087`) — independent spec audit, black-box test harness & verification
-  - Agent 3: OpenCode (`Arif-Sadik`) — rolling-window feature engine & deployment operations
-- **Open-Source Libraries:** FastAPI, Uvicorn, Starlette, Pydantic, Orjson, Pytest, HTTPX.
-- **Runtime AI APIs:** None (pure deterministic rule compiler).
+# Read-only health check (safe for production)
+python deploy/smoke_check.py https://<deployed-host>
+```
+
+## Repository Map
+
+- `src/night_watch/` — `main.py` (FastAPI routes), `validation.py` (strict 400 validation & schema filtering), `coordinator.py` (OOO buffer, gap timer, dedup, 409), `compiler.py` (deterministic English-to-AST compiler), `evaluator.py` (strict-type AST evaluator & explanation builder), `features.py` (8 built-in facts + 49 rolling-window features), `bank.py` (7-step money pipeline, holds, hourly capacity, verdicts, freezes), `models.py` (canonical types).
+- `tests/` — `tests/blackbox/` (independent 84-case acceptance suite across all 9 scoring dimensions + Night 0 replay), `tests/test_features_unit.py` (63 feature unit tests), `tests/test_a1_compiler.py` & `tests/test_a1_core.py` (compiler & core unit tests).
+- `deploy/` — `Dockerfile`, `Procfile`, `start.sh`, `render.yaml`, `fly.toml`, `Caddyfile`, `smoke_check.py`, `RELEASE_MANIFEST.md`.
+- `docs/` — [Contract v1.1](docs/contract.md), [Architecture](docs/architecture.md), [Decisions & Risks](docs/decisions.md), [Original Problem Set](docs/problem/).
+
+## Known Operational Constraints & Limitations
+
+1. **Single-Worker Requirement (`--workers 1`):** Session state (`session_id`) lives in process memory (`DEC-02`). Multi-worker or multi-replica deployments without sticky session routing would split session state; always deploy a single Uvicorn worker instance.
+2. **Deterministic Grammar Scope (`DEC-03`):** Spoken-English rules are compiled deterministically against the published conventions in `Night_Watch_Rule_Language.pdf §1.7` and the 57 computed keywords + 36 `event.*` fields in `§2`, with zero external LLM API dependency at runtime.
+3. **Provisional Multi-Match Tie Policy (`AMBIG-01`):** When multiple non-stop rules match a single event, decision severity aggregates as `DECLINE > HOLD > APPROVE` and unique non-`NONE` reason codes are preserved in evaluation order (`docs/contract.md §4`).
+
+## AI Coding Tools & Open-Source Credits Disclosure
+
+- **AI Coding Assistants Used During the Build Window:**
+  - **Agent 1 (`saidul202414006`):** Google Antigravity — architecture, canonical contract, validation, OOO coordinator, bank mechanics, deterministic rule compiler/evaluator, and integration.
+  - **Agent 2 (`nkswapnil087`):** OpenAI Codex — independent PDF specification audit and 9-dimension black-box test suite (`tests/blackbox/`).
+  - **Agent 3 (`Arif-Sadik`):** OpenCode — built-in facts & 49 rolling-window feature engine (`src/night_watch/features.py`) and single-worker deployment packaging (`deploy/`).
+- **Runtime AI Models / External APIs:** None.
+- **Open-Source Packages Used:** FastAPI (MIT), Starlette (BSD-3-Clause), Uvicorn (BSD-3-Clause), Orjson (Apache-2.0 / MIT), Pytest (MIT), HTTPX (BSD-3-Clause).
