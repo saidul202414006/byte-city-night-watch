@@ -18,8 +18,10 @@ import urllib.request
 def check_health(base_url: str, timeout: float) -> int:
     url = base_url.rstrip("/") + "/health"
     started = time.monotonic()
+    request = urllib.request.Request(url)
+    request.add_header("User-Agent", "NightWatchSmoke/1.0")
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             elapsed = time.monotonic() - started
             body = response.read().decode("utf-8")
             status = response.status

@@ -1,7 +1,13 @@
 # Poridhi Hosting Verification (Issue #3)
 
-Status: **NOT VERIFIED — DEPLOYMENT_RISK** (pending Member 3 dashboard evidence).
-Contract: `v1.0`. Owner: A3. Do not deploy to production from this record.
+Status: **SUPERSEDED — VPS FALLBACK DEPLOYED**.
+Contract: `v1.1`. Owner: A3.
+
+> Update `2026-12-10T19:28:34+06:00`: the Poridhi lab URL was not used. Member 3
+> authorized the existing team VPS (`165.99.219.11`); production is deployed via
+> direct HTTP at `http://165.99.219.11:8000` on `main` SHA
+> `b9fb7ea4eee8197f0a4ec4bc817e9006e9408654`. See `RELEASE_MANIFEST.md`.
+> The Poridhi analysis below is retained as a risk record.
 
 ## Why this matters
 

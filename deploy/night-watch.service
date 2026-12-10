@@ -1,0 +1,17 @@
+[Unit]
+Description=Night Watch API (BYTE CITY)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/zerolimit-api/app
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/zerolimit-api/venv/bin/uvicorn night_watch.main:app --host 0.0.0.0 --port 8000 --workers 1
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
