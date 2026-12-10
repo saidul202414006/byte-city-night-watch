@@ -1,6 +1,6 @@
 # Architecture — Night Watch Engine
 
-> Contract Revision: `v1.0` | Status: **APPROVED BASELINE** (`DEC-02`, `DEC-03`)
+> Contract Revision: `v1.1` | Status: **APPROVED BASELINE** (`DEC-02`, `DEC-03`)
 
 ## 1. High-Level Design
 
@@ -50,7 +50,7 @@ Single-writer ownership avoids merge conflicts across the three independent agen
 | `src/night_watch/compiler.py` | **A1** (`saidul202414006`) | Deterministic English-to-AST rule compiler (`Rule Language §1.7` & `§2`) |
 | `src/night_watch/evaluator.py` | **A1** (`saidul202414006`) | Strict-type rule AST evaluator, `facts` collection, `explanation` builder |
 | `src/night_watch/bank.py` | **A1** (`saidul202414006`) | 7-step money pipeline, ledger, holds, Dhaka hourly capacity, verdicts, freezes |
-| `src/night_watch/features.py` | **A3** (`Arif-Sadik`) | All 8 built-in facts + all 39 `f.*` rolling-window history features |
+| `src/night_watch/features.py` | **A3** (`Arif-Sadik`) | All 8 built-in facts + all 49 `f.*` rolling-window history features |
 | `tests/test_features_unit.py` | **A3** (`Arif-Sadik`) | Unit tests for `features.py` covering every fact/feature & boundary |
 | `deploy/**` | **A3** (`Arif-Sadik`) | Poridhi / fallback deployment manifests, runbook, start scripts, release record |
 | `tests/blackbox/**`, `tests/fixtures/**` | **A2** (`nkswapnil087`) | Independent spec audit, Night 0 verification, hidden-like suites for all 9 dimensions, live smoke |

@@ -24,7 +24,7 @@
 ## 4. Technical Interface & Test Layers
 - Run tests against a local ASGI `httpx.AsyncClient(app=app)` OR live local/deployed `http://...` URL via env var `NIGHT_WATCH_BASE_URL`.
 - Cover all **9 scoring dimensions** (`100` marks total):
-  1. `Facts & features` (18): all 8 built-in facts + all 39 `f.*` features, `event.*` excluded, disabled rules' facts excluded, missing=`null`, exact window boundaries `[t-W, t]`.
+  1. `Facts & features` (18): all 8 built-in facts + all 49 `f.*` features, `event.*` excluded, disabled rules' facts excluded, missing=`null`, exact window boundaries `[t-W, t]`.
   2. `Rule engine` (14): all operators (`eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `not_in`, `contains_any` NFC+lower, `is_missing`), strict JSON types (`bool` != `int`), `>32-bit` ints, `all`/`any`/`not` empty cases, priority/ID tie-break, `stop`, varied §1.7 phrasing, `422 COMPILATION_FAILED` behavior.
   3. `Concurrency` (12): 30 concurrent rush-hour requests on the same account/session with exact deterministic balances.
   4. `Out-of-order handling` (12): staggered OOO waves (<100 ms), dropped events (`gap_timeout_ms = 1500` ms), `409 STALE_SEQ` on late arrivals (>=4s).

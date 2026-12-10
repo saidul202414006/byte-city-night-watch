@@ -1,7 +1,7 @@
 # Canonical API & Engine Contract — Night Watch
 
-> **Contract Revision:** `v1.0`  
-> **Status:** `APPROVED` (subject to independent A2 spec audit)  
+> **Contract Revision:** `v1.1`  
+> **Status:** `APPROVED` (updated per A2 Issue #2 spec audit)  
 > **Authoritative Sources:**
 > - `docs/problem/Night_Watch_Problem_Statement.pdf` (SHA256: `DDDC3...`)
 > - `docs/problem/Night_Watch_Rule_Language.pdf` (SHA256: `430BD...`)
@@ -53,6 +53,8 @@ Every `POST /decide` request body must be a JSON object (`dict`). Unknown extra 
 
 ### 2.3 Error Responses & Precedence
 
+Validation precedence: `400` checks run **before** per-session `seq` coordination (`409 PAYLOAD_MISMATCH`, `409 STALE_SEQ`, duplicate replay), in the order: `MALFORMED_JSON` -> `MISSING_FIELD` -> `UNKNOWN_TYPE` -> `INVALID_FIELD` -> `UNKNOWN_SESSION` -> `UNKNOWN_ACCOUNT`. No `400` error ever mutates session state or consumes `seq`.
+
 Error response body: `{"error": "<CODE>"}`.
 
 | Status | `error` | Trigger & State Impact |
@@ -74,8 +76,8 @@ Error response body: `{"error": "<CODE>"}`.
 1. **Isolation:** Every `session_id` has completely separate state, accounts, history, holds, freezes, and `seq` counter.
 2. **Start:** `seq = 1` is always `SESSION_START`, sent alone by the grader before anything else in that night.
 3. **In-order execution:** Events execute strictly in order `seq = 1, 2, ..., N`.
-4. **Out-of-order & Gap Timeout:** When an event with `seq > next_expected_seq` arrives, it waits for earlier `seq`s. If the head-of-line missing `seq` does not arrive within `config.gap_timeout_ms` (`1500` ms), that missing `seq` is skipped (marked stale/dropped), `next_expected_seq` advances, and waiting higher `seq`s proceed in order. A dropped `seq` never enters history and never executes.
-5. **Duplicates:** If the same `seq` arrives again with structurally identical JSON payload (even after `RULES_UPDATE` or `422`), immediately return the exact stored response `(status, body)`. If it arrives concurrently while `seq` is still waiting/executing, await the first execution and return the identical response.
+4. **Out-of-order & Gap Timeout:** When an event with `seq > next_expected_seq` arrives, it waits in the per-session buffer. The gap timer uses the **server monotonic clock** (`loop.time()`), starting when a waiting event observes a gap at `next_expected_seq`. If `next_expected_seq` does not arrive before the `config.gap_timeout_ms` (`1500` ms) timer fires (arrivals before timeout execution enter `pending` and cancel/reset the gap; arrivals after timeout execution get `409 STALE_SEQ`), all missing slots `< min(pending.keys())` are skipped, `next_expected_seq` advances to `min(pending.keys())`, and all contiguous buffered events execute immediately. If non-contiguous higher `seq`s remain buffered after draining, a fresh `gap_timeout_ms` timer starts for the new `next_expected_seq` gap.
+5. **Duplicates:** If the same `seq` arrives again with structurally identical parsed JSON payload (including any extra ignored fields, distinguishing `bool` from `int`, even after `RULES_UPDATE` or `422`), immediately return the exact stored response `(status, body)`. If it arrives concurrently while `seq` is still waiting/executing, await the first execution and return the identical response.
 
 ---
 
@@ -99,9 +101,11 @@ For every valid, non-duplicate **money** event, run steps 1–7 in order:
      - If `when` is true: append `rule.id` to `matched_rules`.
      - If `stop == true`: stop checking further rules.
    - Final rule outcome before step 5:
-     - **Important check:** Look at `Night_Watch_Night_0.json` and `Rule Language §1.2`:
-       - When at least one rule matches: what if multiple non-stop rules match before a stop rule or end of ruleset?
-       - Verify exact multi-match aggregation semantics in `Rule Language §1.2` and `Problem Statement §8.2`: `reason_codes` lists reasons from matched rules in evaluation order; `matched_rules` lists rule IDs in evaluation order. What about `decision` when multiple rules match (`continue` without `stop`)? Let's verify: e.g. last matched vs highest severity vs `DECLINE > HOLD > APPROVE` — **flagged as `[AMBIG-01]` for A2/A1 verification** (default candidate: check `Problem Statement §8.2` & `Rule Language §1.2`: if multiple rules match, `reason_codes` collects each matched rule's reason in evaluation order [dedup or list? check!], `freeze` is true if any matched `DECLINE` rule has `freeze: true`; if `decision` precedence vs last-match isn't stated, record explicit assumption and let A2 audit).
+     - When one or more rules match (**provisional team policy `[AMBIG-01]`**):
+       - `matched_rules`: matched rule IDs in evaluation order (`priority` ASC, `id` ASC).
+       - `decision`: highest risk severity among matched rules (`DECLINE > HOLD > APPROVE`).
+       - `reason_codes`: unique non-`NONE` reason codes from matched rules in first-seen evaluation order; `["NONE"]` if all matched rules had reason `NONE`.
+       - `freeze`: `true` iff final `decision == "DECLINE"` and any matched `DECLINE` rule had `freeze: true`.
      - If no rule matches: use `ruleset.default.decision` and `[ruleset.default.reason]`; `matched_rules = []`.
 5. **Hold capacity:** If step 4 produced `HOLD`: check count of final `HOLD`s already recorded in the same **Dhaka clock hour** (based on event `ts`, e.g., `2026-12-10T23` -> hour `23` of that date). If `used_holds_in_hour >= config.hold_capacity_per_hour`:
    - `decision` becomes `"APPROVE"`
@@ -191,7 +195,7 @@ def compute_facts(
 7. `counterparty.confirmed_fraud` (`bool`): `counterparty.account_id in confirmed_fraud_payees`. `TRANSFER` only.
 8. `counterparty.mins_since_beneficiary_add` (`int`): Whole minutes `int((current_ts - add_ts).total_seconds()) // 60` since `(customer.id, counterparty.account_id)` last had a `BENEFICIARY_ADD`. Missing if never added or not `TRANSFER`.
 
-### 6.3 History Features (`f.*` — 39 exact keywords)
+### 6.3 History Features (`f.*` — 49 exact keywords)
 All windows `"in the W minutes before this event (both ends included)"` mean earlier event's `ts` satisfies `current_ts - timedelta(minutes=W) <= past_ts <= current_ts`.
 Key rule: if `current_event` lacks the feature's join key (`account_id`, `customer.id`, `card_id`, `device_id`, `counterparty.account_id`), the feature is **missing (`None`)**! Note: `"values of different types differ"` means distinct counts distinguish `(type(val), val)`.
 **"Minutes since"** = whole minutes rounded down: `int((current_ts - past_ts).total_seconds()) // 60`.
@@ -250,6 +254,6 @@ Key rule: if `current_event` lacks the feature's join key (`account_id`, `custom
 | `R-004` | PS §6, §12 | Session isolation (`session_id`) & concurrency safety under 30-request bursts (<8s) | P0 | A1 | `T-CONC`, `T-ISO` | pending |
 | `R-005` | RL §1.7, §1.8 | Deterministic compilation of English ruleset + `422 COMPILATION_FAILED` semantics | P0 | A1 | `T-COMP` | pending |
 | `R-006` | RL §1.2–1.5 | AST evaluation: strict types, NFC+lower `contains_any`, priority/id ordering, `stop`, `facts` emission | P0 | A1 | `T-EVAL` | pending |
-| `R-007` | RL §1.6, §2 | All 8 built-in facts + 39 `f.*` rolling-window features exact computation | P0 | A3 | `T-FEAT` | pending |
+| `R-007` | RL §1.6, §2 | All 8 built-in facts + 49 `f.*` rolling-window features exact computation | P0 | A3 | `T-FEAT` | pending |
 | `R-008` | PS §10 | 7-step bank pipeline, balances, `INTERNAL` credit, holds, Dhaka hourly capacity, freezes, `ANALYST_VERDICT` | P0 | A1 | `T-BANK`, `T-N0` | pending |
 | `R-009` | PS §4, §12, §13 | Public HTTPS deployment (single-worker `--workers 1`), 48h+ uptime through 12–14 Dec 22:00 BDT | P0 | A3 | `T-DEPLOY` | pending |

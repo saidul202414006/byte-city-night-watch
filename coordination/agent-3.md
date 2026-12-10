@@ -28,14 +28,14 @@ You have two high-value, independent tracks you can start **immediately**:
 - **Forbidden Paths:** Do NOT edit `main.py`, `models.py`, `validation.py`, `coordinator.py`, `compiler.py`, `evaluator.py`, `bank.py`, `AGENTS.md`, or `docs/contract.md` (propose changes via GitHub Issue to A1).
 - Implement `compute_facts(...)` matching the exact signature in `src/night_watch/models.py` and `docs/contract.md §6`:
   - All **8 built-in facts** (`account.balance`, `txn.hour`, `txn.geo_is_home`, `txn.amount_pct_of_monthly_avg`, `counterparty.is_new`, `counterparty.first_seen_days`, `counterparty.confirmed_fraud`, `counterparty.mins_since_beneficiary_add`).
-  - All **39 `f.*` features** from the Keyword Table (`Rule Language §2`), carefully observing:
+  - All **49 `f.*` features** from the Keyword Table (`Rule Language §2`), carefully observing:
     - Inclusive window `[t - W minutes, t]`
     - Current event included ONLY where explicitly specified (`f.agents_90m`, `f.card_max_120m`, `f.cp_senders_30m`, `f.out_sum_30m_inc`, `f.senders_15m`, `f.senders_to_cp_60m`)
     - Exact join keys (`account_id`, `customer.id`, `card_id`, `device_id`, `counterparty.account_id`); missing join key on current event -> feature is `None`
     - Distinct value counting (`"values of different types differ"` -> `(type(v), v)`)
     - Whole-minute floor division `int((cur_ts - past_ts).total_seconds()) // 60`
     - Exact `0` vs `None` (missing) default when nothing counts!
-- Write comprehensive unit tests in `tests/test_features_unit.py` covering every single one of the 47 keywords.
+- Write comprehensive unit tests in `tests/test_features_unit.py` covering every single one of the 57 computed keywords (8 built-ins + 49 `f.*`).
 
 ## 4. Execution Loop & Deployment Gate
 - Loop: `git fetch origin` -> check issues -> implement & unit-test on `a3/...` -> push & open PR (`Refs #N`) -> A1 reviews & merges -> prepare release manifest (`deploy/RELEASE_MANIFEST.md`, no secrets!).
