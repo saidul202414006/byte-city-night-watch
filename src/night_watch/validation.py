@@ -6,11 +6,11 @@ Contract: docs/contract.md §2.
 
 from __future__ import annotations
 
+import json
+import math
 import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
-
-import orjson
 
 from night_watch.models import (
     ALL_EVENT_TYPES,
@@ -160,18 +160,26 @@ def _validate_config(cfg_obj: Any) -> None:
             "rules",
         ),
     )
-    parse_dhaka_ts(cfg["night_start"])
-    parse_dhaka_ts(cfg["night_end"])
+    night_start = parse_dhaka_ts(cfg["night_start"])
+    night_end = parse_dhaka_ts(cfg["night_end"])
+    if night_end < night_start:
+        raise ApiError(400, "INVALID_FIELD")
     _require_int(cfg["hold_capacity_per_hour"], min_value=0)
     _require_int(cfg["gap_timeout_ms"], min_value=0)
     if type(cfg["accounts"]) is not list:
         raise ApiError(400, "INVALID_FIELD")
+    account_ids: set[str] = set()
+    customer_ids: set[str] = set()
     for acc in cfg["accounts"]:
         ad = _require_dict(acc)
         _require_fields(ad, ("account_id", "customer_id", "balance"))
         _require_str(ad["account_id"], non_empty=True)
         _require_str(ad["customer_id"], non_empty=True)
-        _require_int(ad["balance"])
+        _require_int(ad["balance"], min_value=0)
+        if ad["account_id"] in account_ids or ad["customer_id"] in customer_ids:
+            raise ApiError(400, "INVALID_FIELD")
+        account_ids.add(ad["account_id"])
+        customer_ids.add(ad["customer_id"])
     _validate_ruleset_shape(cfg["rules"])
 
 
@@ -181,9 +189,22 @@ def parse_and_validate_raw(raw_body: bytes) -> tuple[dict[str, Any], datetime]:
     Does NOT check session existence or account existence (those require session registry).
     Returns (parsed_event_dict, parsed_ts).
     """
+    def reject_constant(value: str) -> Any:
+        raise ValueError(f"Non-finite JSON number: {value}")
+
+    def finite_float(value: str) -> float:
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("Non-finite JSON number")
+        return number
+
     try:
-        payload = orjson.loads(raw_body)
-    except orjson.JSONDecodeError as exc:
+        payload = json.loads(
+            raw_body.decode("utf-8"),
+            parse_constant=reject_constant,
+            parse_float=finite_float,
+        )
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise ApiError(400, "MALFORMED_JSON") from exc
 
     if type(payload) is not dict:
@@ -389,6 +410,7 @@ def strip_unlisted_fields(payload: dict[str, Any]) -> dict[str, Any]:
 def validate_session_accounts(
     payload: dict[str, Any],
     known_accounts: set[str],
+    account_owners: dict[str, str] | None = None,
 ) -> None:
     """Validate UNKNOWN_ACCOUNT for money events after session exists."""
     ev_type = payload["type"]
@@ -396,6 +418,8 @@ def validate_session_accounts(
         return
     if payload["account_id"] not in known_accounts:
         raise ApiError(400, "UNKNOWN_ACCOUNT")
+    if account_owners is not None and account_owners[payload["account_id"]] != payload["customer"]["id"]:
+        raise ApiError(400, "INVALID_FIELD")
     if ev_type == "TRANSFER" and payload["rail"] == "INTERNAL":
         if payload["counterparty"]["account_id"] not in known_accounts:
             raise ApiError(400, "UNKNOWN_ACCOUNT")

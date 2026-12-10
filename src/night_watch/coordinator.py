@@ -54,7 +54,9 @@ class SessionSlot:
     responses: dict[int, tuple[dict[str, Any], int, dict[str, Any]]] = field(default_factory=dict)
     pending: dict[int, PendingEntry] = field(default_factory=dict)
     skipped_seqs: set[int] = field(default_factory=set)
-    gap_first_seen: dict[int, float] = field(default_factory=dict)
+    # Each arrival exposes every still-missing lower slot. Recording its upper
+    # bound avoids allocating one entry per absent seq for sparse deliveries.
+    gap_observations: dict[int, float] = field(default_factory=dict)
     gap_timer_task: asyncio.Task[None] | None = None
     gap_timer_seq: int | None = None
 
@@ -99,7 +101,11 @@ class NightWatchCoordinator:
             raise ApiError(400, "UNKNOWN_SESSION")
 
         # Validate account existence before mutating any seq/buffer state
-        validate_session_accounts(payload, set(slot.state.accounts.keys()))
+        validate_session_accounts(
+            payload,
+            set(slot.state.accounts),
+            {key: account.customer_id for key, account in slot.state.accounts.items()},
+        )
 
         loop = asyncio.get_running_loop()
         wait_future: asyncio.Future[tuple[int, dict[str, Any]]] | None = None
@@ -126,14 +132,8 @@ class NightWatchCoordinator:
             else:
                 # 4. New event with seq >= next_expected_seq
                 now = loop.time()
-                for missing in range(slot.next_expected_seq, seq):
-                    if (
-                        missing not in slot.pending
-                        and missing not in slot.responses
-                        and missing not in slot.skipped_seqs
-                    ):
-                        slot.gap_first_seen.setdefault(missing, now)
-                slot.gap_first_seen.pop(seq, None)
+                if seq > slot.next_expected_seq:
+                    slot.gap_observations.setdefault(seq, now)
                 fut: asyncio.Future[tuple[int, dict[str, Any]]] = loop.create_future()
                 slot.pending[seq] = PendingEntry(
                     raw_payload=payload,
@@ -146,7 +146,7 @@ class NightWatchCoordinator:
                 self._ensure_gap_timer_locked(slot, loop)
 
         assert wait_future is not None
-        return await wait_future
+        return await asyncio.shield(wait_future)
 
     def _drain_ready_locked(self, slot: SessionSlot) -> None:
         """Execute all contiguous pending events starting at slot.next_expected_seq."""
@@ -160,7 +160,6 @@ class NightWatchCoordinator:
                     entry.future.set_exception(exc)
                 raise
             slot.responses[cur_seq] = (entry.raw_payload, status, body)
-            slot.gap_first_seen.pop(cur_seq, None)
             slot.next_expected_seq += 1
             if not entry.future.done():
                 entry.future.set_result((status, body))
@@ -172,6 +171,7 @@ class NightWatchCoordinator:
     ) -> None:
         """Ensure a gap timer is active iff there are higher seqs waiting behind a missing seq."""
         if not slot.pending:
+            slot.gap_observations.clear()
             if slot.gap_timer_task is not None:
                 slot.gap_timer_task.cancel()
                 slot.gap_timer_task = None
@@ -188,7 +188,11 @@ class NightWatchCoordinator:
         slot.gap_timer_seq = head_missing
         timeout_sec = slot.state.gap_timeout_ms / 1000.0
         now = loop.time()
-        first_seen = slot.gap_first_seen.setdefault(head_missing, now)
+        slot.gap_observations = {
+            upper: seen for upper, seen in slot.gap_observations.items()
+            if upper > head_missing
+        }
+        first_seen = min(slot.gap_observations.values(), default=now)
         remaining = max(0.0, (first_seen + timeout_sec) - now)
         slot.gap_timer_task = loop.create_task(
             self._gap_timeout_worker(slot, head_missing, remaining)
@@ -217,12 +221,20 @@ class NightWatchCoordinator:
             # Advance across any head gap whose own 1500ms wait has elapsed, draining contiguous pending events
             while slot.pending and slot.next_expected_seq not in slot.pending:
                 gap_seq = slot.next_expected_seq
-                seen_at = slot.gap_first_seen.get(gap_seq, now)
-                if gap_seq != target_seq and (seen_at + timeout_total) > (now + 0.002):
+                seen_at = min(
+                    (seen for upper, seen in slot.gap_observations.items() if upper > gap_seq),
+                    default=now,
+                )
+                if (seen_at + timeout_total) > now:
                     break
-                slot.gap_first_seen.pop(gap_seq, None)
-                slot.skipped_seqs.add(gap_seq)
-                slot.next_expected_seq += 1
+                # All slots up to this observed upper bound share an expired
+                # deadline. Jump over the missing range without enumerating it;
+                # seq < next_expected_seq already identifies stale arrivals.
+                expired_upper = max(
+                    upper for upper, seen in slot.gap_observations.items()
+                    if upper > gap_seq and seen + timeout_total <= now
+                )
+                slot.next_expected_seq = min(min(slot.pending), expired_upper)
                 self._drain_ready_locked(slot)
 
             self._ensure_gap_timer_locked(slot, loop)

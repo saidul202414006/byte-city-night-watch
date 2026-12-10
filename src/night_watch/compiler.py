@@ -381,9 +381,9 @@ def _parse_condition(text: str, literals: list[str], parens: list[str]) -> dict[
         raise CompilationError("Empty condition")
 
     # Empty list/group phrases (§1.7) — anchored at start so "it is not the case that all of an empty list..." is NOT swallowed!
-    if re.match(r"^(?:all|every)\s+of\s+an\s+empty\s+list\s+of\s+conditions\b", s, re.IGNORECASE):
+    if re.fullmatch(r"(?:all|every)\s+of\s+an\s+empty\s+list\s+of\s+conditions(?:\s+are\s+met)?(?:,?\s+which\s+is\s+always\s+true)?", s, re.IGNORECASE):
         return {"all": []}
-    if re.match(r"^(?:any|one)\s+of\s+an\s+empty\s+list\s+of\s+conditions\b", s, re.IGNORECASE):
+    if re.fullmatch(r"(?:any|one)\s+of\s+an\s+empty\s+list\s+of\s+conditions(?:\s+are\s+met)?(?:,?\s+which\s+is\s+never\s+true)?", s, re.IGNORECASE):
         return {"any": []}
 
     # Negation wrapping an explicit colon group or empty condition group
@@ -624,6 +624,29 @@ def _resolve_fact_from_clause(clause: str, parens: list[str]) -> str:
         full_str = full_str.replace(f"__PAREN_{idx}__", p)
     full_low = full_str.lower()
 
+    # Unknown aggregates must remain missing, rather than falling through to a
+    # word such as "amount" or a known count with a different meaning.
+    window_match = re.search(r"\b(\d+)\s+minutes\s+before\b", low)
+    window = int(window_match.group(1)) if window_match else None
+    aggregate = bool(re.search(r"\b(?:number|count|sum|total|largest|maximum|highest|max)\b", low))
+    maximum = bool(re.search(r"\b(?:largest|maximum|highest|max)\b", low))
+    summed = bool(re.search(r"\b(?:sum|total)\b", low))
+    if window is not None and aggregate:
+        outgoing = "outgoing payment" in low or all(
+            phrase in low for phrase in ("transfer", "cash-out", "card payment", "bill payment")
+        )
+        if outgoing and maximum:
+            return "__undefined__"
+        if not outgoing and "card payment" in low and summed:
+            return "__undefined__"
+        if "same device" in low or "this device" in low:
+            threshold = re.search(r"\b(?:at\s+least|no\s+less\s+than)\s+(\d+)", low)
+            if ("transfer" in low and "cash-out" in low and threshold
+                    and int(threshold.group(1)) != 10000):
+                return "__undefined__"
+        if maximum and "transfer" in low and not outgoing and window != 60:
+            return "__undefined__"
+
     # Built-in time-since facts
     if ("sim" in low and "swap" in low) and ("minutes" in low or "ago" in low):
         return "f.mins_since_sim_swap"
@@ -762,9 +785,11 @@ def _resolve_fact_from_clause(clause: str, parens: list[str]) -> str:
         return "f.dev_big_60m"
     if ("sum" in low or "total" in low) and "customer" in low and "60" in low and ("login" in low or "logged in" in low or "transfer" in low):
         return "f.cust_amt_60m"
-    if ("sum" in low or "total" in low) and ("never paid" in low or "first_seen" in low or "new payee" in low) and "90" in low:
+    if summed and ("never paid" in low or "never been paid" in low or "first_seen" in low or "new payee" in low):
+        if window != 90:
+            return "__undefined__"
         return "f.out_new_sum_90m"
-    if ("largest" in low or "maximum" in low or "highest" in low or "max" in low) and "transfer" in low and "60" in low:
+    if maximum and "transfer" in low and window == 60:
         return "f.tr_max_60m"
 
     # Latest earlier string features
@@ -988,7 +1013,7 @@ def _parse_leaf(clause: str, literals: list[str], parens: list[str]) -> dict[str
         return {"fact": fact, "op": "neq", "value": val}
 
     # Age band enum shortcut ("aged 60 or more" -> eq "60+", before numeric gte!)
-    if fact == "event.customer.age_band" and re.search(r"\b(?:aged\s+)?60\s+or\s+(?:more|older)\b|\b60\+", s_pred, re.IGNORECASE):
+    if fact == "event.customer.age_band" and not re.search(r"\bthe\s+number\b", s_pred, re.IGNORECASE) and re.search(r"\b(?:aged\s+)?60\s+or\s+(?:more|older)\b|\b60\+", s_pred, re.IGNORECASE):
         return {"fact": fact, "op": "eq", "value": "60+"}
 
     # 6. Numeric comparisons (§1.7 exact words, supporting negative ints via (?<!\w) and optional "the number X" prefix)
@@ -1094,6 +1119,8 @@ def _parse_leaf(clause: str, literals: list[str], parens: list[str]) -> dict[str
 def compile_rule_text(rule_id: str, priority: int, enabled: bool, text: str) -> CompiledRule:
     """Compile a single English rule dict into a CompiledRule."""
     masked, literals = _mask_quotes(text)
+    # Normalize grammar punctuation only; quoted data stays byte-for-byte intact.
+    masked = masked.replace("’", "'").replace("‘", "'")
     masked, parens = _mask_parens(masked)
     cond_raw, outcome, stop = _extract_outcome_and_condition(masked)
     when = _parse_condition(cond_raw, literals, parens)

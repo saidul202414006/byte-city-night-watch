@@ -92,9 +92,10 @@ async def test_consecutive_missing_slots_skip_together_and_later_gap_gets_a_fres
     begin = loop.time()
     async with asyncio.TaskGroup() as group:
         seq_four = group.create_task(send(client, night.transfer(4, 100)))
-        seq_six = group.create_task(send(client, night.transfer(6, 100)))
         first = await seq_four
         first_at = loop.time()
+        # A genuinely new gap is exposed only after the first wave drains.
+        seq_six = group.create_task(send(client, night.transfer(6, 100)))
         second = await seq_six
         second_at = loop.time()
     first_wait = first_at - begin

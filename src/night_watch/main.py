@@ -33,6 +33,16 @@ app = FastAPI(title="Byte City Night Watch", default_response_class=SafeJSONResp
 coordinator = NightWatchCoordinator()
 
 
+@app.get("/")
+async def root() -> dict[str, Any]:
+    """Human-friendly root status pointing to the Night Watch API endpoints."""
+    return {
+        "service": "night-watch",
+        "status": "ok",
+        "endpoints": {"health": "/health", "decide": "/decide", "docs": "/docs"},
+    }
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     """Readiness probe required by Problem Statement §5."""
