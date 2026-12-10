@@ -43,7 +43,7 @@
 | Health | `python deploy/smoke_check.py https://165-99-219-11.sslip.io` | `200 {"status":"ok"}` | `2026-12-10T21:20+06:00` |
 | Single worker | `ps -ef \| grep uvicorn` | `1 worker process on 127.0.0.1:8000` | `2026-12-10T21:01+06:00` |
 | HTTPS certificate | `certbot certificates` / strict TLS | `Let's Encrypt valid to 2027-03-10` | `2026-12-10T21:01+06:00` |
-| Black-box live HTTPS | `NIGHT_WATCH_BASE_URL=https://165-99-219-11.sslip.io pytest tests/blackbox` | `Pending final post-deploy run` | `2026-12-10T21:20+06:00` |
+| Black-box live HTTPS | `NIGHT_WATCH_BASE_URL=https://165-99-219-11.sslip.io pytest tests/blackbox` | `84 passed, 0 failed` | `2026-12-10T21:19+06:00` |
 
 ## Freeze
 

@@ -2,6 +2,9 @@
 
 Online Preliminary (Mission 01) submission for **BYTE CITY AI Hackathon — RUET CSE Fest 2K27**.
 
+- **Public HTTPS Endpoint:** `https://165-99-219-11.sslip.io` (`/health`, `/decide`, `/docs`)
+- **Repository:** `https://github.com/saidul202414006/byte-city-night-watch`
+
 ## Overview
 
 `Night Watch` is a deterministic, synchronous HTTP fraud rule engine for Byte City Bank exposing the required competition endpoints:
