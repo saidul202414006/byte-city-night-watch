@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: night-watch
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    dockerContext: .
+    plan: starter
+    numInstances: 1
+    healthCheckPath: /health
+    autoDeploy: false
