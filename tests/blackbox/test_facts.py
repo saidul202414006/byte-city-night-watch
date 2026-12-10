@@ -244,6 +244,19 @@ async def test_login_and_device_features_count_matching_customer_or_device(clien
     await end_night(client, night, 17, seconds=3_606)
 
 
+async def test_fields_outside_event_schema_are_ignored_by_history_features(client):
+    night = Night()
+    await start_night(client, night)
+    login = night.login(2, success=True) | {"amount": 12_345}
+    cash = night.cash(3, 10_000) | {"device_id": "D-shared"}
+    assert_ack(await send(client, login))
+    assert_money(await send(client, cash), "APPROVE", 90_000)
+    expected = {"f.cust_amt_60m": 0, "f.dev_big_60m": 0}
+    phrases = {key: DEVICE_AND_LOGIN_FACTS[key] for key in expected}
+    await install_and_probe(client, night, night.transfer(5, 100), phrases, expected, 89_900)
+    await end_night(client, night, 6)
+
+
 OUTGOING_AND_LATEST_FACTS = {
     "f.bills_20m": "the number of bill payments on the same account in the 20 minutes before this one",
     "f.last_memo": "the memo on the latest earlier transfer from the same account",
