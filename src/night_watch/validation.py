@@ -330,6 +330,62 @@ def parse_and_validate_raw(raw_body: bytes) -> tuple[dict[str, Any], datetime]:
     return payload, ts_dt
 
 
+_ALLOWED_EVENT_KEYS: dict[str, tuple[str, ...]] = {
+    "SESSION_START": ("config",),
+    "SESSION_END": (),
+    "RULES_UPDATE": ("rules",),
+    "ANALYST_VERDICT": ("ref_seq", "verdict"),
+    "LOGIN": ("customer", "device_id", "geo", "success"),
+    "DEVICE_CHANGE": ("customer", "old_device_id", "new_device_id"),
+    "SIM_SWAP": ("customer",),
+    "PASSWORD_RESET": ("customer", "device_id", "method"),
+    "BENEFICIARY_ADD": ("customer", "beneficiary"),
+    "SALARY_CREDIT": ("customer", "account_id", "amount", "source"),
+    "REMITTANCE_IN": ("customer", "account_id", "amount", "source_country"),
+    "TRANSFER": ("customer", "account_id", "amount", "rail", "device_id", "geo", "counterparty", "memo"),
+    "MFS_CASHOUT": ("customer", "account_id", "amount", "agent_id", "geo", "memo"),
+    "CARD_TXN": ("customer", "account_id", "amount", "card_id", "merchant", "entry_mode"),
+    "BILL_PAY": ("customer", "account_id", "amount", "biller_category"),
+}
+
+_CUSTOMER_KEYS = (
+    "id",
+    "segment",
+    "age_band",
+    "account_age_days",
+    "last_active_days",
+    "avg_monthly_out",
+    "home_geo",
+)
+
+
+def strip_unlisted_fields(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of payload retaining only documented fields for its event type."""
+    ev_type: str = payload["type"]
+    clean: dict[str, Any] = {
+        "session_id": payload["session_id"],
+        "seq": payload["seq"],
+        "type": ev_type,
+        "ts": payload["ts"],
+        "received_at": payload["received_at"],
+    }
+    for k in _ALLOWED_EVENT_KEYS[ev_type]:
+        if k not in payload:
+            continue
+        v = payload[k]
+        if k == "customer" and type(v) is dict:
+            clean[k] = {ck: v[ck] for ck in _CUSTOMER_KEYS}
+        elif k == "counterparty" and type(v) is dict:
+            clean[k] = {ck: v[ck] for ck in ("account_id", "bank", "name", "first_seen")}
+        elif k == "beneficiary" and type(v) is dict:
+            clean[k] = {ck: v[ck] for ck in ("account_id", "bank", "name")}
+        elif k == "merchant" and type(v) is dict:
+            clean[k] = {ck: v[ck] for ck in ("id", "category", "country")}
+        else:
+            clean[k] = v
+    return clean
+
+
 def validate_session_accounts(
     payload: dict[str, Any],
     known_accounts: set[str],

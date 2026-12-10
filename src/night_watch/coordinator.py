@@ -12,7 +12,12 @@ from datetime import datetime
 from typing import Any
 
 from night_watch.bank import SessionState, execute_session_event, init_session_from_start
-from night_watch.validation import ApiError, parse_and_validate_raw, validate_session_accounts
+from night_watch.validation import (
+    ApiError,
+    parse_and_validate_raw,
+    strip_unlisted_fields,
+    validate_session_accounts,
+)
 
 
 def json_structurally_equal(a: Any, b: Any) -> bool:
@@ -35,7 +40,8 @@ def json_structurally_equal(a: Any, b: Any) -> bool:
 
 @dataclass
 class PendingEntry:
-    payload: dict[str, Any]
+    raw_payload: dict[str, Any]
+    clean_payload: dict[str, Any]
     ts_dt: datetime
     future: asyncio.Future[tuple[int, dict[str, Any]]]
 
@@ -67,11 +73,12 @@ class NightWatchCoordinator:
         ev_type: str = payload["type"]
 
         # Handle SESSION_START (seq == 1)
+        clean_payload = strip_unlisted_fields(payload)
         if ev_type == "SESSION_START":
             async with self._registry_lock:
                 existing = self._sessions.get(session_id)
                 if existing is None:
-                    state, status, body = init_session_from_start(payload, ts_dt)
+                    state, status, body = init_session_from_start(clean_payload, ts_dt)
                     slot = SessionSlot(state=state, next_expected_seq=2)
                     slot.responses[1] = (payload, status, body)
                     self._sessions[session_id] = slot
@@ -111,14 +118,19 @@ class NightWatchCoordinator:
             # 3. Duplicate of an event currently waiting in the OOO buffer
             if seq in slot.pending:
                 entry = slot.pending[seq]
-                if json_structurally_equal(payload, entry.payload):
+                if json_structurally_equal(payload, entry.raw_payload):
                     wait_future = entry.future
                 else:
                     raise ApiError(409, "PAYLOAD_MISMATCH")
             else:
                 # 4. New event with seq >= next_expected_seq
                 fut: asyncio.Future[tuple[int, dict[str, Any]]] = loop.create_future()
-                slot.pending[seq] = PendingEntry(payload=payload, ts_dt=ts_dt, future=fut)
+                slot.pending[seq] = PendingEntry(
+                    raw_payload=payload,
+                    clean_payload=clean_payload,
+                    ts_dt=ts_dt,
+                    future=fut,
+                )
                 wait_future = fut
                 self._drain_ready_locked(slot)
                 self._ensure_gap_timer_locked(slot, loop)
@@ -132,12 +144,12 @@ class NightWatchCoordinator:
             cur_seq = slot.next_expected_seq
             entry = slot.pending.pop(cur_seq)
             try:
-                status, body = execute_session_event(slot.state, entry.payload, entry.ts_dt)
+                status, body = execute_session_event(slot.state, entry.clean_payload, entry.ts_dt)
             except Exception as exc:
                 if not entry.future.done():
                     entry.future.set_exception(exc)
                 raise
-            slot.responses[cur_seq] = (entry.payload, status, body)
+            slot.responses[cur_seq] = (entry.raw_payload, status, body)
             slot.next_expected_seq += 1
             if not entry.future.done():
                 entry.future.set_result((status, body))

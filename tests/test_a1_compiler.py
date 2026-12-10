@@ -229,3 +229,36 @@ def test_all_47_keyword_facts_compile() -> None:
         assert rule.when["fact"] == expected_fact, f"Failed for {expected_fact}: got {rule.when}"
 
 
+def test_a2_reported_spoken_rule_regressions() -> None:
+    # 1. Numeric comparison against boolean with "the number 0"
+    r1 = compile_rule_text(
+        "R-BOOL-NUM",
+        10,
+        True,
+        "If whether the payee is new is more than the number 0, then decline it as an account takeover, and don't check any further rules.",
+    )
+    assert r1.when == {"fact": "counterparty.is_new", "op": "gt", "value": 0}
+    assert eval_condition(r1.when, {}, {"counterparty.is_new": True}) is False
+
+    # 2. Home location wording referencing derived boolean
+    r2 = compile_rule_text(
+        "R-HOME-LOC",
+        10,
+        True,
+        "If whether the event's location matches the customer's home location is missing or null, then hold it for the analysts as an account takeover, and keep checking the rest.",
+    )
+    assert r2.when == {"fact": "txn.geo_is_home", "op": "is_missing", "value": None}
+    rs2 = CompiledRuleset(version="v", default_decision="APPROVE", default_reason="NONE", rules=[r2])
+    assert collect_required_facts(rs2) == ["txn.geo_is_home"]
+
+    # 3. Verb activity list inside fact reference ("logged in or transferred")
+    r3 = compile_rule_text(
+        "R-ACT-OR",
+        10,
+        True,
+        "If the number of different customers who logged in or transferred on the same device in the 60 minutes before this one is at least 1, then hold it for the analysts as mule activity, and keep checking the rest.",
+    )
+    assert r3.when == {"fact": "f.dev_people_60m", "op": "gte", "value": 1}
+
+
+

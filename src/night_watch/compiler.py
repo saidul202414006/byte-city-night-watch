@@ -189,18 +189,47 @@ def _split_top_level_clauses(text: str, sep_word: str) -> list[str]:
         masks.append(m.group(0))
         return f"__IDIOM_{idx}__"
 
-    # Protect comparisons: "50000 Taka or more", "60 minutes ago or less", "1 or more"
+    # Protect comparisons: "50000 Taka or more", "the number 0 or more", "60 minutes ago or less"
     protected = re.sub(
-        r"\b-?\d+\s+(?:Taka\s+|minutes\s+ago\s+|times\s+)?or\s+(?:more|less)\b",
+        r"\b(?:the\s+number\s+)?-?\d+\s+(?:Taka\s+|minutes\s+ago\s+|times\s+|days\s+|percent\s+|%\s+)?or\s+(?:more|less|older)\b",
         _mask,
         protected,
         flags=re.IGNORECASE,
     )
     protected = re.sub(r"\bis\s+missing\s+or\s+null\b", _mask, protected, flags=re.IGNORECASE)
-    # Protect event-pair wording in feature definitions (singular/plural, with/without 'a')
-    protected = re.sub(r"\b(?:a\s+)?transfers?\s+or\s+MFS\s+cash-?outs?\b", _mask, protected, flags=re.IGNORECASE)
-    protected = re.sub(r"\b(?:a\s+)?transfers?\s+or\s+logins?\b", _mask, protected, flags=re.IGNORECASE)
-    protected = re.sub(r"\b(?:a\s+)?logins?\s+or\s+transfers?\b", _mask, protected, flags=re.IGNORECASE)
+    # Protect event-pair and 4-kind outgoing wording in feature definitions (noun & verb forms, with/without parens)
+    protected = re.sub(
+        r"\b(?:a\s+)?transfers?\s*,\s*MFS\s+cash-?outs?\s*,\s*card\s+payments?\s*,?\s+or\s+bill\s+payments?\b",
+        _mask,
+        protected,
+        flags=re.IGNORECASE,
+    )
+    protected = re.sub(
+        r"\b(?:(?:a\s+)?transfers?|transferred|(?:made|sent)\s+(?:a\s+)?transfers?)\s+or\s+(?:(?:an?\s+)?MFS\s+cash-?outs?|cashed\s+out|(?:made\s+)?(?:an?\s+)?cash-?outs?)\b",
+        _mask,
+        protected,
+        flags=re.IGNORECASE,
+    )
+    protected = re.sub(
+        r"\b(?:(?:an?\s+)?MFS\s+cash-?outs?|cashed\s+out)\s+or\s+(?:(?:a\s+)?transfers?|transferred|(?:made|sent)\s+(?:a\s+)?transfers?)\b",
+        _mask,
+        protected,
+        flags=re.IGNORECASE,
+    )
+    protected = re.sub(
+        r"\b(?:(?:a\s+)?transfers?|transferred|(?:made|sent)\s+(?:a\s+)?transfers?)\s+or\s+(?:(?:a\s+)?logins?|logged\s+in)\b",
+        _mask,
+        protected,
+        flags=re.IGNORECASE,
+    )
+    protected = re.sub(
+        r"\b(?:(?:a\s+)?logins?|logged\s+in)\s+or\s+(?:(?:a\s+)?transfers?|transferred|(?:made|sent)\s+(?:a\s+)?transfers?)\b",
+        _mask,
+        protected,
+        flags=re.IGNORECASE,
+    )
+    protected = re.sub(r"\bcity\s+or\s+district\b", _mask, protected, flags=re.IGNORECASE)
+    protected = re.sub(r"\bonline\s+or\s+(?:at\s+a\s+)?point\s+of\s+sale\b", _mask, protected, flags=re.IGNORECASE)
     # Protect "missing or null" / "absent or null"
     protected = re.sub(r"\b(?:missing|absent)\s+or\s+null\b", _mask, protected, flags=re.IGNORECASE)
     # Protect list predicates: items are either quoted (__LIT_k__) or uppercase enum/code tokens / ints
@@ -375,11 +404,17 @@ def _parse_condition(text: str, literals: list[str], parens: list[str]) -> dict[
     # Check top-level "and" / "or" splits BEFORE stripping outer both/either (unless the whole string is one both/either)
     and_parts = _split_top_level_clauses(s, "and")
     if len(and_parts) > 1:
-        return {"all": [_parse_condition(p, literals, parens) for p in and_parts]}
+        try:
+            return {"all": [_parse_condition(p, literals, parens) for p in and_parts]}
+        except CompilationError:
+            return _parse_leaf(s, literals, parens)
 
     or_parts = _split_top_level_clauses(s, "or")
     if len(or_parts) > 1:
-        return {"any": [_parse_condition(p, literals, parens) for p in or_parts]}
+        try:
+            return {"any": [_parse_condition(p, literals, parens) for p in or_parts]}
+        except CompilationError:
+            return _parse_leaf(s, literals, parens)
 
     # Whole-clause "both A and B" or "either A or B"
     both_m = re.match(r"^both\s+(.+)$", s, re.IGNORECASE)
@@ -581,7 +616,13 @@ def _resolve_fact_from_clause(clause: str, parens: list[str]) -> str:
         return "counterparty.mins_since_beneficiary_add"
 
     # Outgoing payment aggregates (must precede card/MFS/bill checks!)
-    if "outgoing payment" in low:
+    has_4_out_kinds = (
+        "outgoing payment" in low
+        or ("transfer" in low and "cash-out" in low and "card payment" in low and "bill payment" in low)
+    )
+    if has_4_out_kinds and ("since" in low or "ago" in low) and not re.search(r"\b\d+\s+minutes\s+before\b", low):
+        return "f.mins_since_out"
+    if has_4_out_kinds:
         m = re.search(r"\b(\d+)\s+minutes\b", low)
         w = int(m.group(1)) if m else None
         if "sum" in low or "total" in low:
@@ -689,7 +730,7 @@ def _resolve_fact_from_clause(clause: str, parens: list[str]) -> str:
 
     if "10000" in low and ("device" in low) and ("60" in low):
         return "f.dev_big_60m"
-    if ("sum" in low or "total" in low) and "customer" in low and "60" in low and ("login" in low or "transfer" in low):
+    if ("sum" in low or "total" in low) and "customer" in low and "60" in low and ("login" in low or "logged in" in low or "transfer" in low):
         return "f.cust_amt_60m"
     if ("sum" in low or "total" in low) and ("never paid" in low or "first_seen" in low or "new payee" in low) and "90" in low:
         return "f.out_new_sum_90m"
@@ -712,7 +753,23 @@ def _resolve_fact_from_clause(clause: str, parens: list[str]) -> str:
         return "account.balance"
     if "dhaka" in low and "hour" in low:
         return "txn.hour"
-    if "home_geo" in low or ("home" in low and ("city" in low or "district" in low or "geo" in low or "usual" in low)):
+    if "home_geo" in low or "home" in low:
+        is_derived_home_bool = (
+            "whether" in low
+            or "same as" in low
+            or "matches" in low
+            or "match " in low
+            or "made from" in low
+            or "made in" in low
+            or "from their home" in low
+            or "from the customer's home" in low
+            or "at their home" in low
+            or "at the customer's home" in low
+            or ("event" in low and ("geo" in low or "location" in low or "place" in low or "city" in low or "district" in low))
+            or ("transaction" in low and ("geo" in low or "location" in low or "place" in low or "city" in low or "district" in low or "from" in low or "at" in low))
+        )
+        if is_derived_home_bool:
+            return "txn.geo_is_home"
         if (
             "__lit_" in low
             or "is one of" in low
@@ -724,8 +781,6 @@ def _resolve_fact_from_clause(clause: str, parens: list[str]) -> str:
             or "something other" in low
             or "is missing" in low
         ):
-            if "whether" in low or "same as" in low or "matches" in low or "made from" in low:
-                return "txn.geo_is_home"
             return "event.customer.home_geo"
         return "txn.geo_is_home"
     if "percentage" in low or "percent of" in low or "pct" in low or ("monthly" in low and "average" in low and "percentage" in low):
@@ -868,30 +923,42 @@ def _parse_leaf(clause: str, literals: list[str], parens: list[str]) -> dict[str
     if fact == "event.customer.age_band" and re.search(r"\b(?:aged\s+)?60\s+or\s+(?:more|older)\b|\b60\+", s, re.IGNORECASE):
         return {"fact": fact, "op": "eq", "value": "60+"}
 
-    # 6. Numeric comparisons (§1.7 exact words)
+    # 6. Numeric comparisons (§1.7 exact words, supporting optional "the number X" type prefix)
     # "X or more" / "at least X" -> gte
-    gte_m1 = re.search(r"\b(-?\d+)\s+(?:Taka\s+|minutes\s+ago\s+|times\s+|days\s+|percent\s+|%\s+)?or\s+more\b", s, re.IGNORECASE)
+    gte_m1 = re.search(
+        r"\b(?:the\s+number\s+)?(-?\d+)\s+(?:Taka\s+|minutes\s+ago\s+|times\s+|days\s+|percent\s+|%\s+)?or\s+more\b",
+        s,
+        re.IGNORECASE,
+    )
     if gte_m1:
         return {"fact": fact, "op": "gte", "value": int(gte_m1.group(1))}
-    gte_m2 = re.search(r"\bat\s+least\s+(-?\d+)\b", s, re.IGNORECASE)
+    gte_m2 = re.search(r"\bat\s+least\s+(?:the\s+number\s+)?(-?\d+)\b", s, re.IGNORECASE)
     if gte_m2:
         return {"fact": fact, "op": "gte", "value": int(gte_m2.group(1))}
 
     # "X or less" / "no more than X" -> lte
-    lte_m1 = re.search(r"\b(-?\d+)\s+(?:Taka\s+|minutes\s+ago\s+|times\s+|days\s+|percent\s+|%\s+)?or\s+less\b", s, re.IGNORECASE)
+    lte_m1 = re.search(
+        r"\b(?:the\s+number\s+)?(-?\d+)\s+(?:Taka\s+|minutes\s+ago\s+|times\s+|days\s+|percent\s+|%\s+)?or\s+less\b",
+        s,
+        re.IGNORECASE,
+    )
     if lte_m1:
         return {"fact": fact, "op": "lte", "value": int(lte_m1.group(1))}
-    lte_m2 = re.search(r"\b(?:no\s+more\s+than|at\s+most)\s+(-?\d+)\b", s, re.IGNORECASE)
+    lte_m2 = re.search(
+        r"\b(?:no\s+more\s+than|at\s+most)\s+(?:the\s+number\s+)?(-?\d+)\b",
+        s,
+        re.IGNORECASE,
+    )
     if lte_m2:
         return {"fact": fact, "op": "lte", "value": int(lte_m2.group(1))}
 
     # "more than X" -> gt
-    gt_m = re.search(r"\bmore\s+than\s+(-?\d+)\b", s, re.IGNORECASE)
+    gt_m = re.search(r"\b(?:more|greater)\s+than\s+(?:the\s+number\s+)?(-?\d+)\b", s, re.IGNORECASE)
     if gt_m:
         return {"fact": fact, "op": "gt", "value": int(gt_m.group(1))}
 
     # "less than X" -> lt
-    lt_m = re.search(r"\bless\s+than\s+(-?\d+)\b", s, re.IGNORECASE)
+    lt_m = re.search(r"\b(?:less|fewer)\s+than\s+(?:the\s+number\s+)?(-?\d+)\b", s, re.IGNORECASE)
     if lt_m:
         return {"fact": fact, "op": "lt", "value": int(lt_m.group(1))}
 
