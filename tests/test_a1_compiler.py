@@ -1,4 +1,4 @@
-﻿"""Unit tests for the deterministic spoken-English rule compiler and strict AST evaluator."""
+"""Unit tests for the deterministic spoken-English rule compiler and strict AST evaluator."""
 
 from __future__ import annotations
 
@@ -415,6 +415,34 @@ def test_a2_round2_p0_compiler_bugs() -> None:
         "all": [
             {"fact": "counterparty.is_new", "op": "eq", "value": True},
             {"fact": "event.amount", "op": "gte", "value": 100},
+        ]
+    }
+
+    # 5. Colon group combining comma-bearing value list, semicolon separators, and negated empty-list modifier
+    r_colon_combo = compile_rule_text(
+        "R-COLON-COMBO",
+        10,
+        True,
+        "If all of these are true: the amount is -5 Taka or more; the customer's age band is one of these: 46-59, aged 60 or more; it is not the case that any of an empty list of conditions are met, which is never true, then hold it for review as a social-engineering scam, and don't check any further rules.",
+    )
+    assert r_colon_combo.when == {
+        "all": [
+            {"fact": "event.amount", "op": "gte", "value": -5},
+            {"fact": "event.customer.age_band", "op": "in", "value": ["46-59", "60+"]},
+            {"not": {"any": []}},
+        ]
+    }
+
+    r_colon_comma_empty = compile_rule_text(
+        "R-COLON-EMPTY",
+        10,
+        True,
+        "If all of these: the amount is -5 Taka or more, and it is not the case that any of an empty list of conditions are met, which is never true, then decline it as an account takeover, and don't check any further rules.",
+    )
+    assert r_colon_comma_empty.when == {
+        "all": [
+            {"fact": "event.amount", "op": "gte", "value": -5},
+            {"not": {"any": []}},
         ]
     }
 

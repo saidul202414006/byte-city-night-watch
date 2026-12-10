@@ -289,8 +289,8 @@ def _split_top_level_clauses(text: str, sep_word: str) -> list[str]:
             continue
 
         if not stack and low == sep_word:
-            # Check if preceded by comma token (already in cur) and strip trailing comma/space
-            seg = "".join(cur).strip().rstrip(",").strip()
+            # Check if preceded by comma token (already in cur) and strip trailing comma/semicolon
+            seg = "".join(cur).strip().rstrip(",;").strip()
             if seg:
                 parts.append(seg)
             cur = []
@@ -301,7 +301,7 @@ def _split_top_level_clauses(text: str, sep_word: str) -> list[str]:
         cur.append(tok)
         i += 1
 
-    tail = "".join(cur).strip().rstrip(",").strip()
+    tail = "".join(cur).strip().rstrip(",;").strip()
     if tail:
         parts.append(tail)
 
@@ -338,14 +338,15 @@ def _split_comma_outside_idioms(text: str) -> list[str]:
         return f"__CIDIOM_{idx}__"
 
     protected = _LIST_PREDICATE_MASK_RE.sub(_mask, text)
-    # Also protect "contains any of these, ignoring case" standalone
+    # Also protect "contains any of these, ignoring case" and ", which is (never|always) true"
     protected = re.sub(r",\s*ignoring\s+case", _mask, protected, flags=re.IGNORECASE)
+    protected = re.sub(r",\s*which\s+is\s+(?:never|always)\s+true\b", _mask, protected, flags=re.IGNORECASE)
 
-    # Split on ", " outside both/either
+    # Split on ", " or "; " outside both/either
     parts: list[str] = []
     cur: list[str] = []
     stack: list[str] = []
-    tokens = re.split(r"(\s+|,\s*)", protected)
+    tokens = re.split(r"(\s+|,\s*|;\s*)", protected)
     for tok in tokens:
         low = tok.lower()
         if low in ("both", "either"):
@@ -354,7 +355,7 @@ def _split_comma_outside_idioms(text: str) -> list[str]:
         elif stack and low == stack[-1]:
             stack.pop()
             cur.append(tok)
-        elif not stack and tok.startswith(","):
+        elif not stack and (tok.startswith(",") or tok.startswith(";")):
             seg = "".join(cur).strip()
             if seg:
                 parts.append(seg)
