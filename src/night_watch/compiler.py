@@ -206,9 +206,11 @@ def _split_top_level_clauses(text: str, sep_word: str) -> list[str]:
         masks.append(m.group(0))
         return f"__IDIOM_{idx}__"
 
-    # Protect comparisons: "50000 Taka or more", "the number 0 or more", "60 minutes ago or less"
+    # Protect list predicates FIRST (before numeric comparison mask so "aged 60 or more" stays intact inside lists!)
+    protected = _LIST_PREDICATE_MASK_RE.sub(_mask, protected)
+    # Protect comparisons: "50000 Taka or more", "-5 Taka or more", "the number 0 or more", "60 minutes ago or less"
     protected = re.sub(
-        r"\b(?:the\s+number\s+)?-?\d+\s+(?:Taka\s+|minutes\s+ago\s+|times\s+|days\s+|percent\s+|%\s+)?or\s+(?:more|less|older)\b",
+        r"(?<!\w)(?:the\s+number\s+)?-?\d+\s+(?:Taka\s+|minutes\s+ago\s+|times\s+|days\s+|percent\s+|%\s+)?or\s+(?:more|less|older)\b",
         _mask,
         protected,
         flags=re.IGNORECASE,
@@ -249,8 +251,6 @@ def _split_top_level_clauses(text: str, sep_word: str) -> list[str]:
     protected = re.sub(r"\bonline\s+or\s+(?:at\s+a\s+)?point\s+of\s+sale\b", _mask, protected, flags=re.IGNORECASE)
     # Protect "missing or null" / "absent or null"
     protected = re.sub(r"\b(?:missing|absent)\s+or\s+null\b", _mask, protected, flags=re.IGNORECASE)
-    # Protect list predicates (quoted literals, typed literals, bool/null, ints, and enum plain words)
-    protected = _LIST_PREDICATE_MASK_RE.sub(_mask, protected)
 
     # Also protect "on top of both of those" -> treat as ", and "
     protected = re.sub(
@@ -379,15 +379,15 @@ def _parse_condition(text: str, literals: list[str], parens: list[str]) -> dict[
     if not s:
         raise CompilationError("Empty condition")
 
-    # Empty list/group phrases (§1.7)
-    if re.search(r"\ball\s+of\s+an\s+empty\s+list\s+of\s+conditions\b", s, re.IGNORECASE):
+    # Empty list/group phrases (§1.7) — anchored at start so "it is not the case that all of an empty list..." is NOT swallowed!
+    if re.match(r"^(?:all|every)\s+of\s+an\s+empty\s+list\s+of\s+conditions\b", s, re.IGNORECASE):
         return {"all": []}
-    if re.search(r"\b(?:any|one)\s+of\s+an\s+empty\s+list\s+of\s+conditions\b", s, re.IGNORECASE):
+    if re.match(r"^(?:any|one)\s+of\s+an\s+empty\s+list\s+of\s+conditions\b", s, re.IGNORECASE):
         return {"any": []}
 
-    # Negation wrapping an explicit colon group ("it is not the case that all of these: ...")
+    # Negation wrapping an explicit colon group or empty condition group
     not_colon_m = re.match(
-        r"^(?:it\s+is\s+)?not\s+the\s+case\s+that\s+((?:all\s+of\s+(?:these|the\s+following)|all\s+of|(?:two|three|four|five|six|seven|eight|\d+)\s+things(?:\s+come\s+together)?|any\s+one\s+of\s+these|any\s+of\s+(?:these|the\s+following)|at\s+least\s+one\s+of\s+these|one\s+of\s+these)\s*:.+)$",
+        r"^(?:it\s+is\s+)?not\s+the\s+case\s+that\s+((?:all\s+of\s+(?:these(?:\s+are\s+true)?|the\s+following)|all\s+of|(?:two|three|four|five|six|seven|eight|\d+)\s+things(?:\s+come\s+together)?|any\s+one\s+of\s+these|any\s+of\s+(?:these|the\s+following)|at\s+least\s+one\s+of\s+these|one\s+of\s+these)\s*:.+|(?:all|every|any|one)\s+of\s+an\s+empty\s+list\s+of\s+conditions.*)$",
         s,
         re.IGNORECASE,
     )
@@ -395,9 +395,9 @@ def _parse_condition(text: str, literals: list[str], parens: list[str]) -> dict[
         return {"not": _parse_condition(not_colon_m.group(1), literals, parens)}
 
     # Spoken colon group headers (§1.7):
-    # "all of these: ...", "three things come together: ...", "any one of these: ..."
+    # "all of these: ...", "all of these are true: ...", "three things come together: ...", "any one of these: ..."
     all_hdr = re.match(
-        r"^(?:all\s+of\s+(?:these|the\s+following)|all\s+of|(?:two|three|four|five|six|seven|eight|\d+)\s+things(?:\s+come\s+together)?)\s*:\s*(.+)$",
+        r"^(?:all\s+of\s+(?:these(?:\s+are\s+true)?|the\s+following)|all\s+of|(?:two|three|four|five|six|seven|eight|\d+)\s+things(?:\s+come\s+together)?)\s*:\s*(.+)$",
         s,
         re.IGNORECASE,
     )
@@ -568,6 +568,8 @@ def _parse_value_list(raw_list: str, literals: list[str], fact_name: str) -> lis
     v = re.sub(r"(?:,\s*)?ignoring\s+case\s*$", "", v, flags=re.IGNORECASE).strip(" \t\r\n.,;")
     if re.search(r"an\s+empty\s+list\s+of\s+values", v, re.IGNORECASE):
         return []
+    # Protect "aged 60 or more" / "60 or older" before splitting on " or "
+    v = re.sub(r"\b(?:aged\s+)?60\s+or\s+(?:more|older)\b", "60+", v, flags=re.IGNORECASE)
     # Split on ", " or " or " or " and "
     raw_items = re.split(r"\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+", v)
     out: list[Any] = []
@@ -988,10 +990,10 @@ def _parse_leaf(clause: str, literals: list[str], parens: list[str]) -> dict[str
     if fact == "event.customer.age_band" and re.search(r"\b(?:aged\s+)?60\s+or\s+(?:more|older)\b|\b60\+", s_pred, re.IGNORECASE):
         return {"fact": fact, "op": "eq", "value": "60+"}
 
-    # 6. Numeric comparisons (§1.7 exact words, supporting optional "the number X" type prefix)
+    # 6. Numeric comparisons (§1.7 exact words, supporting negative ints via (?<!\w) and optional "the number X" prefix)
     # "X or more" / "at least X" -> gte
     gte_m1 = re.search(
-        r"\b(?:the\s+number\s+)?(-?\d+)\s+(?:Taka\s+|minutes\s+ago\s+|times\s+|days\s+|percent\s+|%\s+)?or\s+more\b",
+        r"(?<!\w)(?:the\s+number\s+)?(-?\d+)\s+(?:Taka\s+|minutes\s+ago\s+|times\s+|days\s+|percent\s+|%\s+)?or\s+more\b",
         s_pred,
         re.IGNORECASE,
     )
@@ -1003,7 +1005,7 @@ def _parse_leaf(clause: str, literals: list[str], parens: list[str]) -> dict[str
 
     # "X or less" / "no more than X" -> lte
     lte_m1 = re.search(
-        r"\b(?:the\s+number\s+)?(-?\d+)\s+(?:Taka\s+|minutes\s+ago\s+|times\s+|days\s+|percent\s+|%\s+)?or\s+less\b",
+        r"(?<!\w)(?:the\s+number\s+)?(-?\d+)\s+(?:Taka\s+|minutes\s+ago\s+|times\s+|days\s+|percent\s+|%\s+)?or\s+less\b",
         s_pred,
         re.IGNORECASE,
     )

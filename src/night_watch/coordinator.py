@@ -54,6 +54,7 @@ class SessionSlot:
     responses: dict[int, tuple[dict[str, Any], int, dict[str, Any]]] = field(default_factory=dict)
     pending: dict[int, PendingEntry] = field(default_factory=dict)
     skipped_seqs: set[int] = field(default_factory=set)
+    gap_first_seen: dict[int, float] = field(default_factory=dict)
     gap_timer_task: asyncio.Task[None] | None = None
     gap_timer_seq: int | None = None
 
@@ -124,6 +125,15 @@ class NightWatchCoordinator:
                     raise ApiError(409, "PAYLOAD_MISMATCH")
             else:
                 # 4. New event with seq >= next_expected_seq
+                now = loop.time()
+                for missing in range(slot.next_expected_seq, seq):
+                    if (
+                        missing not in slot.pending
+                        and missing not in slot.responses
+                        and missing not in slot.skipped_seqs
+                    ):
+                        slot.gap_first_seen.setdefault(missing, now)
+                slot.gap_first_seen.pop(seq, None)
                 fut: asyncio.Future[tuple[int, dict[str, Any]]] = loop.create_future()
                 slot.pending[seq] = PendingEntry(
                     raw_payload=payload,
@@ -150,6 +160,7 @@ class NightWatchCoordinator:
                     entry.future.set_exception(exc)
                 raise
             slot.responses[cur_seq] = (entry.raw_payload, status, body)
+            slot.gap_first_seen.pop(cur_seq, None)
             slot.next_expected_seq += 1
             if not entry.future.done():
                 entry.future.set_result((status, body))
@@ -176,8 +187,11 @@ class NightWatchCoordinator:
 
         slot.gap_timer_seq = head_missing
         timeout_sec = slot.state.gap_timeout_ms / 1000.0
+        now = loop.time()
+        first_seen = slot.gap_first_seen.setdefault(head_missing, now)
+        remaining = max(0.0, (first_seen + timeout_sec) - now)
         slot.gap_timer_task = loop.create_task(
-            self._gap_timeout_worker(slot, head_missing, timeout_sec)
+            self._gap_timeout_worker(slot, head_missing, remaining)
         )
 
     async def _gap_timeout_worker(
@@ -187,21 +201,28 @@ class NightWatchCoordinator:
         timeout_sec: float,
     ) -> None:
         try:
-            await asyncio.sleep(timeout_sec)
+            if timeout_sec > 0:
+                await asyncio.sleep(timeout_sec)
         except asyncio.CancelledError:
             return
 
+        loop = asyncio.get_running_loop()
+        timeout_total = slot.state.gap_timeout_ms / 1000.0
         async with slot.lock:
-            # Clear reference if still pointing to this task
             if slot.gap_timer_seq == target_seq:
                 slot.gap_timer_task = None
                 slot.gap_timer_seq = None
 
-            # Skip missing seqs until we hit either a present pending event or empty pending
-            if slot.next_expected_seq == target_seq and slot.pending:
-                min_pending = min(slot.pending.keys())
-                while slot.next_expected_seq < min_pending:
-                    slot.skipped_seqs.add(slot.next_expected_seq)
-                    slot.next_expected_seq += 1
+            now = loop.time()
+            # Advance across any head gap whose own 1500ms wait has elapsed, draining contiguous pending events
+            while slot.pending and slot.next_expected_seq not in slot.pending:
+                gap_seq = slot.next_expected_seq
+                seen_at = slot.gap_first_seen.get(gap_seq, now)
+                if gap_seq != target_seq and (seen_at + timeout_total) > (now + 0.002):
+                    break
+                slot.gap_first_seen.pop(gap_seq, None)
+                slot.skipped_seqs.add(gap_seq)
+                slot.next_expected_seq += 1
                 self._drain_ready_locked(slot)
-                self._ensure_gap_timer_locked(slot, asyncio.get_running_loop())
+
+            self._ensure_gap_timer_locked(slot, loop)

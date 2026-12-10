@@ -22,8 +22,8 @@ from night_watch.models import (
     VALID_VERDICTS,
 )
 
-_TS_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\+06:00$")
-_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+_TS_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\+06:00\Z")
+_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})\Z")
 DHAKA_TZ = timezone(timedelta(hours=6))
 
 
@@ -194,7 +194,7 @@ def parse_and_validate_raw(raw_body: bytes) -> tuple[dict[str, Any], datetime]:
 
     _require_str(payload["session_id"], non_empty=True)
     _require_int(payload["seq"], min_value=1)
-    ev_type = _require_str(payload["type"], non_empty=True)
+    ev_type = _require_str(payload["type"])
     if ev_type not in ALL_EVENT_TYPES:
         raise ApiError(400, "UNKNOWN_TYPE")
 

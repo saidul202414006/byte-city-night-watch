@@ -430,3 +430,100 @@ async def test_422_compilation_failed_retention_and_duplicate() -> None:
         assert r3.json()["decision"] == "HOLD"
         assert r3.json()["matched_rules"] == ["R-OK"]
 
+
+@pytest.mark.anyio
+async def test_a2_round2_validation_bigint_and_stacked_gaps() -> None:
+    import time
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        huge = 18446744073709551615
+        start_ev = {
+            "session_id": "S-R2",
+            "seq": 1,
+            "type": "SESSION_START",
+            "ts": "2026-12-10T22:00:00+06:00",
+            "received_at": "2026-12-10T22:00:00+06:00",
+            "config": {
+                "night_start": "2026-12-10T22:00:00+06:00",
+                "night_end": "2026-12-11T04:00:00+06:00",
+                "hold_capacity_per_hour": 5,
+                "gap_timeout_ms": 200,
+                "accounts": [{"account_id": "A-1", "customer_id": "C-1", "balance": huge}],
+                "rules": {"version": "R-1", "default": {"decision": "APPROVE", "reason": "NONE"}, "rules": []},
+            },
+        }
+        assert (await client.post("/decide", json=start_ev)).status_code == 200
+
+        cust = {
+            "id": "C-1",
+            "segment": "GENERAL",
+            "age_band": "26-35",
+            "account_age_days": 10,
+            "last_active_days": 1,
+            "avg_monthly_out": 1000,
+            "home_geo": "Dhaka",
+        }
+
+        # 1. Trailing newline in ts and first_seen rejected with 400 INVALID_FIELD (does not consume seq 2)
+        bad_ts = {
+            "session_id": "S-R2",
+            "seq": 2,
+            "type": "SALARY_CREDIT",
+            "ts": "2026-12-10T22:01:00+06:00\n",
+            "received_at": "2026-12-10T22:01:00+06:00\n",
+            "customer": cust,
+            "account_id": "A-1",
+            "amount": 1,
+            "source": "ACME",
+        }
+        r_bad_ts = await client.post("/decide", json=bad_ts)
+        assert r_bad_ts.status_code == 400 and r_bad_ts.json() == {"error": "INVALID_FIELD"}
+
+        # Empty type returns UNKNOWN_TYPE
+        r_empty_type = await client.post("/decide", json={**bad_ts, "type": "", "ts": "2026-12-10T22:01:00+06:00", "received_at": "2026-12-10T22:01:00+06:00"})
+        assert r_empty_type.status_code == 400 and r_empty_type.json() == {"error": "UNKNOWN_TYPE"}
+
+        # 2. >64-bit balance_after serializes cleanly without 500
+        good_sal = {
+            "session_id": "S-R2",
+            "seq": 2,
+            "type": "SALARY_CREDIT",
+            "ts": "2026-12-10T22:01:00+06:00",
+            "received_at": "2026-12-10T22:01:00+06:00",
+            "customer": cust,
+            "account_id": "A-1",
+            "amount": 1,
+            "source": "ACME",
+        }
+        r_big = await client.post("/decide", json=good_sal)
+        assert r_big.status_code == 200
+        assert r_big.json()["balance_after"] == huge + 1
+
+        # 3. Stacked gaps (3, 5, 7, 9, 11, 13 -> 6 gaps skipped together in ~1x gap_timeout_ms!)
+        # wait for seq 4,6,8,10,12 omitted
+        t0 = time.monotonic()
+
+        async def send_odd(seq: int) -> httpx.Response:
+            return await client.post(
+                "/decide",
+                json={
+                    "session_id": "S-R2",
+                    "seq": seq,
+                    "type": "BILL_PAY",
+                    "ts": f"2026-12-10T22:02:{seq:02d}+06:00",
+                    "received_at": f"2026-12-10T22:02:{seq:02d}+06:00",
+                    "customer": cust,
+                    "account_id": "A-1",
+                    "amount": 10,
+                    "biller_category": "GAS",
+                },
+            )
+
+        resps = await asyncio.gather(*(send_odd(s) for s in (3, 5, 7, 9, 11, 13)))
+        elapsed = time.monotonic() - t0
+        assert all(r.status_code == 200 for r in resps)
+        # Must finish in ~1x gap_timeout_ms (200ms), NOT 6 * 200ms = 1200ms!
+        assert elapsed < 0.7
+
+

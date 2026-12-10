@@ -6,13 +6,30 @@ Contract: docs/contract.md §1–§2.
 
 from __future__ import annotations
 
-from fastapi import FastAPI, Request
-from fastapi.responses import ORJSONResponse
+import json
+from typing import Any
+
+from fastapi import FastAPI, Request, Response
 
 from night_watch.coordinator import NightWatchCoordinator
 from night_watch.validation import ApiError
 
-app = FastAPI(title="Byte City Night Watch", default_response_class=ORJSONResponse)
+
+class SafeJSONResponse(Response):
+    """JSON response supporting arbitrary-precision Python ints (>64-bit) without 500 errors."""
+
+    media_type = "application/json"
+
+    def render(self, content: Any) -> bytes:
+        return json.dumps(
+            content,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+
+
+app = FastAPI(title="Byte City Night Watch", default_response_class=SafeJSONResponse)
 coordinator = NightWatchCoordinator()
 
 
@@ -23,11 +40,11 @@ async def health() -> dict[str, str]:
 
 
 @app.post("/decide")
-async def decide(request: Request) -> ORJSONResponse:
+async def decide(request: Request) -> SafeJSONResponse:
     """Process one event synchronously in per-session seq order."""
     raw_body = await request.body()
     try:
         status_code, body = await coordinator.handle_raw_request(raw_body)
-        return ORJSONResponse(content=body, status_code=status_code)
+        return SafeJSONResponse(content=body, status_code=status_code)
     except ApiError as exc:
-        return ORJSONResponse(content={"error": exc.code}, status_code=exc.status_code)
+        return SafeJSONResponse(content={"error": exc.code}, status_code=exc.status_code)

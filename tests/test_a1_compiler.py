@@ -354,6 +354,72 @@ def test_round2_deep_audit_traps() -> None:
     assert len(rs_disabled.rules) == 1 and rs_disabled.rules[0].enabled is False
 
 
+def test_a2_round2_p0_compiler_bugs() -> None:
+    # 1. Negating an empty condition group preserves {"not": ...}
+    r_not_empty_all = compile_rule_text(
+        "R-NOT-EMPTY-ALL",
+        10,
+        True,
+        "If it is not the case that all of an empty list of conditions are met, which is always true, then decline it as an account takeover, and don't check any further rules.",
+    )
+    assert r_not_empty_all.when == {"not": {"all": []}}
+    assert eval_condition(r_not_empty_all.when, {}, {}) is False
+
+    r_not_empty_any = compile_rule_text(
+        "R-NOT-EMPTY-ANY",
+        10,
+        True,
+        "If it is not the case that any of an empty list of conditions are met, which is never true, then decline it as an account takeover, and don't check any further rules.",
+    )
+    assert r_not_empty_any.when == {"not": {"any": []}}
+    assert eval_condition(r_not_empty_any.when, {}, {}) is True
+
+    # 2. Negative suffix threshold preserves minus sign
+    r_neg_gte = compile_rule_text(
+        "R-NEG-GTE",
+        10,
+        True,
+        "If the amount is -5 Taka or more, then decline it as an account takeover, and don't check any further rules.",
+    )
+    assert r_neg_gte.when == {"fact": "event.amount", "op": "gte", "value": -5}
+
+    r_neg_lte = compile_rule_text(
+        "R-NEG-LTE",
+        10,
+        True,
+        "If the amount is -5 Taka or less, then decline it as an account takeover, and don't check any further rules.",
+    )
+    assert r_neg_lte.when == {"fact": "event.amount", "op": "lte", "value": -5}
+
+    # 3. Age band list with "aged 60 or more"
+    r_age_list = compile_rule_text(
+        "R-AGE-LIST",
+        10,
+        True,
+        "If the customer's age band is one of these: 46-59, aged 60 or more, then decline it as a social engineering scam, and don't check any further rules.",
+    )
+    assert r_age_list.when == {
+        "fact": "event.customer.age_band",
+        "op": "in",
+        "value": ["46-59", "60+"],
+    }
+
+    # 4. "all of these are true:" header variant
+    r_all_true = compile_rule_text(
+        "R-ALL-TRUE",
+        10,
+        True,
+        "If all of these are true: the payee is new, and the amount is at least 100 Taka, then hold it for the analysts as an account takeover, and keep checking the rest.",
+    )
+    assert r_all_true.when == {
+        "all": [
+            {"fact": "counterparty.is_new", "op": "eq", "value": True},
+            {"fact": "event.amount", "op": "gte", "value": 100},
+        ]
+    }
+
+
+
 
 
 
